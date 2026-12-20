@@ -5,7 +5,7 @@ import { AppState, Text, TextInput, View } from "react-native";
 import { hasNativeVoice, nativeVoice } from "../../modules/apx-voice";
 import { t } from "../i18n";
 import { microphone } from "../voice";
-import { addPhrase, isUsual, removePhrase, usualWakeWords, type VoiceRead } from "../wakeWords";
+import { addPhrase, isJecUsual, JEC_WAKE_WORDS, needsJecWords, removePhrase, type VoiceRead } from "../wakeWords";
 import { Icon } from "./Icon";
 import { Button, IconButton, IconTile, ListGroup, ListRow, Toggle, useType } from "./kit";
 import { makeStyles, useTheme } from "./theme";
@@ -44,12 +44,19 @@ export function VoiceSettings({
         if (read.state !== "loaded") return fail();
         setStatus(read);
         setFailed(false);
+        // First run on a core still holding the agent's name (Ok Pino / Che Pino / Hey Pino) or nothing at all:
+        // JecAgent writes its own phrases (JecAgent, Oye / Hola / Ok JecAgent). A list the owner edited stays.
+        if (needsJecWords(read.wake_words, name)) {
+          saveWords(JEC_WAKE_WORDS)
+            .then((r) => live && setStatus((now) => (now.state === "loaded" ? { ...now, wake_words: r.wake_words } : now)))
+            .catch(() => undefined);
+        }
       })
       .catch(fail);
     return () => {
       live = false;
     };
-  }, [load, online, attempt]);
+  }, [load, online, attempt, name, saveWords]);
   useEffect(() => {
     const sub = AppState.addEventListener("change", (state) => {
       if (state !== "active") return;
@@ -67,8 +74,10 @@ export function VoiceSettings({
   const words = status.state === "loaded" ? status.wake_words : [];
   const save = (next: string[]) => {
     if (status.state !== "loaded") return;
-    setStatus({ ...status, wake_words: next.length ? next : usualWakeWords(name) });
-    saveWords(next)
+    // An empty list would bring back the core's own phrases for the agent's name: the usual ones here are JecAgent's.
+    const written = next.length ? next : JEC_WAKE_WORDS;
+    setStatus({ ...status, wake_words: written });
+    saveWords(written)
       .then((r) => setStatus((now) => (now.state === "loaded" ? { ...now, wake_words: r.wake_words } : now)))
       .catch(() => setAttempt((n) => n + 1));
   };
@@ -78,7 +87,7 @@ export function VoiceSettings({
     setTyped("");
   };
   if (!hasNativeVoice) return null;
-  const usual = isUsual(words, name);
+  const usual = isJecUsual(words);
   // The core away or a read that failed: said once, read again when it is back.
   const unreachable = failed || !online;
   const sub =
@@ -146,7 +155,7 @@ export function VoiceSettings({
               onChangeText={setTyped}
               onSubmitEditing={add}
               accessibilityLabel={t("voicePhraseNew")}
-              placeholder={t("voicePhrasePlaceholder", { name })}
+              placeholder={t("voicePhrasePlaceholder", { name: "JecAgent" })}
               placeholderTextColor={theme.fgSubtle}
               returnKeyType="done"
               submitBehavior="submit"

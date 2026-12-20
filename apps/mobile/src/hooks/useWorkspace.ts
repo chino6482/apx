@@ -22,7 +22,7 @@ import {
 } from "../protocol";
 import { taskComments } from "../tasks/comments";
 import { DEFAULT_COLUMNS, type TaskColumn, type TaskPatch } from "../tasks/fields";
-import { readVoice } from "../wakeWords";
+import { JEC_WAKE_WORDS, needsJecWords, readVoice } from "../wakeWords";
 import { continueSession } from "./continueSession";
 import { keepSame, RELOADS } from "./keepSame";
 import { reloadGate } from "./reloadGate";
@@ -686,6 +686,22 @@ export function useWorkspace(creds: Creds) {
     async (words: string[]) => rpc<{ wake_words: string[] }>(client, "voice.set", { wake_words: words }),
     [client],
   );
+  /** Once per session, as soon as the crew is known: if the core still wakes to the agent's name (Ok Pino / Che Pino
+   *  / Hey Pino) JecAgent writes its own phrases (JecAgent, Oye / Hola / Ok JecAgent) so the computer listens for the
+   *  same name as the phone. A list the owner edited stays; a failure waits for the next time the app opens. */
+  const wakeWordsChecked = useRef(false);
+  useEffect(() => {
+    if (!online || wakeWordsChecked.current) return;
+    const name = data.agents.find((a) => a.kind === "secretary")?.name ?? data.agents[0]?.name ?? "";
+    if (!name) return;
+    wakeWordsChecked.current = true;
+    rpc<{ wake_words?: string[] }>(client, "voice.status", {})
+      .then((v) => {
+        if (needsJecWords(v.wake_words ?? [], name)) return rpc(client, "voice.set", { wake_words: JEC_WAKE_WORDS });
+        return undefined;
+      })
+      .catch(() => undefined);
+  }, [online, data.agents, client]);
 
   /** A new session to open: checked here, made in the core with its first message (see chat/newChat.ts). */
   const newSession = useCallback(

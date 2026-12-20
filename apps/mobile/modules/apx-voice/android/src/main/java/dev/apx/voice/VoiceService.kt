@@ -17,6 +17,7 @@ import android.os.PowerManager
 import android.provider.Settings as AndroidSettings
 import android.util.Base64
 import android.util.Log
+import dev.apx.voice.commands.LocalVoice
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
@@ -144,8 +145,14 @@ class VoiceService : Service() {
         val core = Core(settings.url, settings.token)
         val r = core.call("voice.wake",
           JSONObject().put("data", Base64.encodeToString(clip, Base64.NO_WRAP)).put("mime", "audio/wav"), timeoutS = 30)
-        Log.d(TAG, "wake check ${ms}ms: ${r.optBoolean("awake")}")
-        if (r.optBoolean("awake")) {
+        // The phone's own rule for its name (JecWake): "JecAgent" alone wakes even when the core's generic match
+        // (a call word before the name) says no, and a clip naming "Che Pino" does not wake even if the core says yes.
+        val text = r.optString("text")
+        val coreSays = r.optBoolean("awake")
+        val jec = JecWake.matches(text)
+        val awake = jec != null || (coreSays && !JecWake.denied(text))
+        Log.d(TAG, "wake check ${ms}ms: core=$coreSays jec=${jec ?: "-"} denied=${JecWake.denied(text)} text=\"$text\" -> $awake")
+        if (awake) {
           val prepared = Greeting.current(this, core)
           main.post {
             starts.run(ticket) {
@@ -182,7 +189,10 @@ class VoiceService : Service() {
         if (!settings.paired() || (greet && !settings.wake)) return@run
         val greeting = if (greet) prepared else null
         callFromWake = greet
-        call = CallSession(this, Core(settings.url, settings.token), mode, agent, thread, greeting) { reason ->
+        // Comandos del teléfono: una frase que el teléfono reconoce como suya (linterna, batería, hora, alarma…)
+        // la hace él y contesta; lo demás sigue al agente como siempre. Con el interruptor apagado no toma nada.
+        val local = LocalHook({ LocalVoice.matches(it) }, { LocalVoice.handle(this, it) })
+        call = CallSession(this, Core(settings.url, settings.token), mode, agent, thread, greeting, local) { reason ->
           main.post {
             call = null
             Log.i(TAG, "back from the call: $reason")

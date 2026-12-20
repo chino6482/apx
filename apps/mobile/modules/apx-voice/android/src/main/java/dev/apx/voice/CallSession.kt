@@ -38,6 +38,8 @@ class CallSession(
   private val thread: String?,
   /** The greeting recorded ahead (24 kHz PCM16): it plays after authorization, while the voice loads. */
   private val greeting: ByteArray?,
+  /** The phone's own commands, taken from what the core transcribes during the call (null: none). */
+  private val local: LocalHook? = null,
   private val onEnd: (reason: String) -> Unit,
 ) {
   private val lifetime = VoiceStartGate()
@@ -59,6 +61,20 @@ class CallSession(
   private var earlyBytes = 0
   /** Until then the greeting plays: what the microphone hears meanwhile is the greeting itself. */
   @Volatile private var greetingUntil = 0L
+  /** Phone commands (torch, battery, time…): null when the phone does not take any in this call. */
+  private val main = android.os.Handler(android.os.Looper.getMainLooper())
+  @Volatile private var localText = ""
+  @Volatile private var localDone = false
+  private val localCheck = Runnable {
+    val said = localText
+    val hook = local
+    if (!ended && !localDone && hook != null && hook.matches(said) && hook.run(said)) {
+      localDone = true
+      Log.i(TAG, "local command taken: \"$said\"")
+      // The phone answered: the call ends so the core's voice does not talk over it.
+      finish("local")
+    }
+  }
 
   fun start() {
     lifetime.run(ticket) {
@@ -135,7 +151,16 @@ class CallSession(
             "preparing" -> VoiceState.set(phase = "preparing")
             "ready" -> VoiceState.set(phase = "listening")
             // What the owner said stays on screen while the voice thinks and answers; an empty one is not words.
-            "partial" -> f.optString("text").takeIf { it.isNotBlank() }?.let { VoiceState.set(heard = it) }
+            // The phone's own commands (LocalHook) are looked for here: once the sentence settles (no newer partial
+            // for a moment) and still reads as a command, the phone does it and answers by itself.
+            "partial" -> f.optString("text").takeIf { it.isNotBlank() }?.let { said ->
+              VoiceState.set(heard = said)
+              if (local != null && !localDone) {
+                localText = said
+                main.removeCallbacks(localCheck)
+                if (local.matches(said)) main.postDelayed(localCheck, LOCAL_WAIT_MS)
+              }
+            }
             "interrupted" -> flush()
             "state" -> VoiceState.set(phase = f.optString("state").ifEmpty { "listening" })
             "end" -> {
@@ -287,9 +312,10 @@ class CallSession(
     }
   }
 
-  private fun finish(reason: String, detail: String = "") = synchronized(lifetime) {
+  private fun finish(reason: String, detail: String = ""): Unit = synchronized(lifetime) {
     if (ended) return@synchronized
     ended = true
+    main.removeCallbacks(localCheck)
     lifetime.close()
     startRequest?.cancel()
     Log.i(TAG, "call ended: $reason $detail")
@@ -317,6 +343,8 @@ class CallSession(
     const val DOWN_RATE = 24000
     /** What a greeted call keeps before its line opens: 20 s of 16 kHz PCM16. */
     const val EARLY_MAX = 20 * UP_RATE * 2
+    /** How long a command waits for newer words before the phone takes it (whisper's partials keep growing). */
+    const val LOCAL_WAIT_MS = 700L
 
     fun level(b: ByteArray): Float {
       var sum = 0.0

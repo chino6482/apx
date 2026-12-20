@@ -15,6 +15,7 @@ const DISCORD = "https://discord.gg/vxdZuT5WuE";
 
 export type MoreId =
   | "responder"
+  | "commands"
   | "routines"
   | "agents"
   | "projects"
@@ -28,6 +29,7 @@ export type MoreId =
 
 const ROWS: Array<{ id: MoreId; label: Key; icon: IconName; tone: Tone }> = [
   { id: "responder", label: "moreResponder", icon: "MessageSquare", tone: "brand" },
+  { id: "commands", label: "moreCommands", icon: "Smartphone", tone: "brand" },
   { id: "routines", label: "routines", icon: "RefreshCw", tone: "info" },
   { id: "agents", label: "agents", icon: "Bot", tone: "brand" },
   { id: "projects", label: "projects", icon: "Folder", tone: "violet" },

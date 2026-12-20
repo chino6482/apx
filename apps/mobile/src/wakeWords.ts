@@ -19,6 +19,25 @@ export function isUsual(words: readonly string[], name: string): boolean {
   return words.length === 0 || (words.length === usual.length && words.every((w, i) => same(w, usual[i] ?? "")));
 }
 
+/**
+ * JecAgent's own phrases: the app's name, never "Che" and never the super-agent's name. The first one is the name
+ * alone: the phone's own matcher (JecWake.kt) wakes on it even though the core's generic rule needs a call word, and
+ * the other three the core matches too. The core stores them like any other list (voice.set wake_words), shared with
+ * the computer, so both listen for the same name.
+ */
+export const JEC_WAKE_WORDS = ["JecAgent", "Oye JecAgent", "Hola JecAgent", "Ok JecAgent"];
+
+/** Whether the phrases on the core are exactly JecAgent's own. */
+export function isJecUsual(words: readonly string[]): boolean {
+  return words.length === JEC_WAKE_WORDS.length && words.every((w, i) => same(w, JEC_WAKE_WORDS[i] ?? ""));
+}
+
+/** A list still untouched by the owner: nothing set, or what the core makes from the agent's name (Ok Pino / Che
+ *  Pino / Hey Pino). JecAgent writes its own phrases over those; a list the owner changed is left alone. */
+export function needsJecWords(words: readonly string[], name: string): boolean {
+  return words.length === 0 || isUsual(words, name);
+}
+
 /** The list with one more phrase; the same list when it is too short or long, already there, or the list is full. */
 export function addPhrase(words: readonly string[], typed: string): string[] {
   const phrase = typed.trim().replace(/\s+/g, " ");

@@ -28,8 +28,9 @@ export const boss = (agents: readonly Agent[]) => agents.find((a) => a.kind === 
 
 function labels(name: string): Record<string, string> {
   return {
-    wakeTitle: t("voiceNotifTitle", { name: "{name}" }),
-    wakeText: t("voiceNotifText"),
+    // JecAgent wakes to its own name, not to the agent's: "Di «JecAgent»".
+    wakeTitle: t("voiceNotifTitleJec"),
+    wakeText: t("voiceNotifTextJec"),
     inCallTitle: t("voiceNotifCall", { name: "{name}" }),
     inCallText: t("voiceNotifCallText"),
     stopWake: t("voiceStop"),
