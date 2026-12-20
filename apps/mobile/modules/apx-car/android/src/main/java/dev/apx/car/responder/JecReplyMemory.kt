@@ -48,8 +48,11 @@ object JecReplyMemory {
 
   /** Counts one automatic reply; false when the chat already used its 8 of the hour. */
   @Synchronized
-  fun allowAuto(key: String): Boolean {
-    val now = System.currentTimeMillis()
+  fun allowAuto(key: String): Boolean = allowAuto(key, System.currentTimeMillis())
+
+  /** The same, at a given moment: the tests do not have to wait an hour. */
+  @Synchronized
+  fun allowAuto(key: String, now: Long): Boolean {
     val times = autoTimes.getOrPut(key) { ArrayDeque() }
     while (times.isNotEmpty() && now - times.first() > HOUR_MS) times.removeFirst()
     if (times.size >= AUTO_PER_HOUR) return false
@@ -62,5 +65,39 @@ object JecReplyMemory {
     answered.clear()
     sent.clear()
     autoTimes.clear()
+  }
+
+  // --- The notification's text, without Android: what the listener decides with and the unit tests check. ---
+
+  /** A group's title is the group's name, sometimes with how many people ("Nombre (3)"). */
+  private val GROUP_TITLE = Regex("""\(\d+\)\s*$""")
+
+  /** Old-style group text: "Author: message". */
+  private val LEGACY_AUTHOR = Regex("""^([^:\n]{1,40}):\s+(.+)$""", RegexOption.DOT_MATCHES_ALL)
+
+  /** True for a title that names a group ("Familia (3)"), which is never answered. */
+  fun isGroupTitle(title: String): Boolean = GROUP_TITLE.containsMatchIn(title.trim())
+
+  /** True when the chat's name is in the owner's "never answer" list, accents and case aside. */
+  fun isBlocked(title: String, blocked: List<String>): Boolean {
+    val wanted = norm(title)
+    return wanted.isNotEmpty() && blocked.any { norm(it) == wanted }
+  }
+
+  /**
+   * For a text shaped "Author: message": the author and the message. In a group WhatsApp used to put the author's
+   * name there; null when the text is not shaped that way.
+   */
+  fun splitLegacyAuthor(text: String): Pair<String, String>? {
+    val legacy = LEGACY_AUTHOR.matchEntire(text.trim()) ?: return null
+    return legacy.groupValues[1].trim() to legacy.groupValues[2].trim()
+  }
+
+  /** The same name written two ways ("José Pérez" and "jose perez"): equal, or one contains the other. */
+  fun sameName(a: String, b: String): Boolean {
+    val x = norm(a)
+    val y = norm(b)
+    if (x.isEmpty() || y.isEmpty()) return false
+    return x == y || x.contains(y) || y.contains(x)
   }
 }

@@ -29,6 +29,8 @@ export function ResponderPage({ back }: { back: () => void }) {
   const [cfg, setCfg] = useState<ResponderConfig | null>(null);
   // The key is typed here and handed to the native store, which never sends it back.
   const [keyInput, setKeyInput] = useState("");
+  // Shown right after the key is saved: the field empties, so a "guardada" line is the only sign it worked.
+  const [keySaved, setKeySaved] = useState(false);
   const [delay, setDelay] = useState("4");
   const [model, setModel] = useState("");
   const [blocked, setBlocked] = useState("");
@@ -97,12 +99,20 @@ export function ResponderPage({ back }: { back: () => void }) {
   };
   const commitKey = () => {
     const key = keyInput.trim();
+    // Never erase a saved key with an empty field: it can be saved again only with new text.
     if (!key) return;
     setKeyInput("");
     responderNative
       .save({ apiKey: key })
-      .then(() => setCfg((c) => (c ? { ...c, hasKey: true, keyHint: key.length >= 8 ? key.slice(-4) : "" } : c)))
+      .then(() => {
+        setCfg((c) => (c ? { ...c, hasKey: true, keyHint: key.length >= 8 ? key.slice(-4) : "" } : c));
+        setKeySaved(true);
+      })
       .catch(() => undefined);
+  };
+  const typeKey = (text: string) => {
+    setKeyInput(text);
+    setKeySaved(false);
   };
   const pickProvider = (provider: ResponderProvider) => {
     setModel("");
@@ -190,7 +200,7 @@ export function ResponderPage({ back }: { back: () => void }) {
             <Text style={s.label}>{t("responderApiKey")}</Text>
             <TextInput
               value={keyInput}
-              onChangeText={setKeyInput}
+              onChangeText={typeKey}
               onEndEditing={commitKey}
               onSubmitEditing={commitKey}
               secureTextEntry
@@ -201,7 +211,22 @@ export function ResponderPage({ back }: { back: () => void }) {
               accessibilityLabel={t("responderApiKey")}
               style={s.input}
             />
-            <Text style={type.meta}>{cfg.hasKey ? t("responderApiKeyHelp") : t("responderApiKeyMissing")}</Text>
+            <Button
+              label={t("responderKeySave")}
+              icon="Check"
+              variant="primary"
+              disabled={keyInput.trim().length === 0}
+              style={{ alignSelf: "stretch" }}
+              onPress={commitKey}
+            />
+            {keySaved ? (
+              <Text style={[type.meta, { color: theme.tones.brand.fg }]}>
+                {t("responderKeySavedOk", { hint: cfg.keyHint })}
+              </Text>
+            ) : null}
+            <Text style={type.meta}>
+              {cfg.hasKey ? t("responderApiKeyHelp", { hint: cfg.keyHint }) : t("responderApiKeyMissing")}
+            </Text>
           </Card>
           <Card style={s.field}>
             <Text style={s.label}>{t("responderModel")}</Text>

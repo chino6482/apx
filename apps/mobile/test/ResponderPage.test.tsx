@@ -59,14 +59,21 @@ test("picking Gemini clears the DeepSeek model so the phone uses the Gemini defa
   await ui.unmount();
 });
 
-test("a new key goes to the phone's store and is never shown again", async () => {
+test("a new key goes to the phone's store with the visible Save button, and is never shown again", async () => {
   const ui = await render(<ResponderPage back={jest.fn()} />);
   await ui.findByText(t("responderEnabled"));
+  const save = ui.getByText(t("responderKeySave"));
+  // Nothing typed: pressing it does nothing and the saved key is not touched.
+  await act(async () => fireEvent.press(save));
+  expect(native.save).not.toHaveBeenCalled();
   const input = ui.getByPlaceholderText(t("responderApiKeySaved", { hint: "a1b2" }));
   await act(async () => fireEvent.changeText(input, "sk-prueba-1234"));
-  await act(async () => fireEvent(input, "submitEditing"));
+  await act(async () => fireEvent.press(save));
   expect(native.save).toHaveBeenCalledWith({ apiKey: "sk-prueba-1234" });
   expect(ui.queryByDisplayValue("sk-prueba-1234")).toBeNull();
+  // The confirmation says which key is saved, without showing it.
+  expect(await ui.findByText(t("responderKeySavedOk", { hint: "1234" }))).toBeVisible();
+  expect(ui.getByText(t("responderApiKeyHelp", { hint: "1234" }))).toBeVisible();
   await ui.unmount();
 });
 
@@ -94,7 +101,10 @@ test("without notification access the page offers to open Android's setting", as
   const ui = await render(<ResponderPage back={jest.fn()} />);
   expect(await ui.findByText(t("responderListenerOff"))).toBeVisible();
   // The section title and the row both carry the name: the row is the one that opens Android's setting.
-  await act(async () => fireEvent.press(ui.getAllByText(t("responderListener"))[1]));
+  const sectionNames = ui.getAllByText(t("responderListener"));
+  const row = sectionNames[sectionNames.length - 1];
+  if (!row) throw new Error("no notification access row");
+  await act(async () => fireEvent.press(row));
   expect(native.openNotificationAccess).toHaveBeenCalledTimes(1);
   await ui.unmount();
 });

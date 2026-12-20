@@ -21,10 +21,6 @@ object JecReplyListener {
   private const val TAG = "JecReply"
   /** WhatsApp and WhatsApp Business. */
   private val PACKAGES = setOf("com.whatsapp", "com.whatsapp.w4b")
-  /** A group's title is the group's name, sometimes with how many people ("Nombre (3)"). */
-  private val GROUP_TITLE = Regex("""\(\d+\)\s*$""")
-  /** Old-style group text: "Author: message". */
-  private val LEGACY_AUTHOR = Regex("""^([^:\n]{1,40}):\s+(.+)$""", RegexOption.DOT_MATCHES_ALL)
   private const val RETRY_MS = 3_000L
 
   private val main = Handler(Looper.getMainLooper())
@@ -114,8 +110,8 @@ object JecReplyListener {
     if (extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)) return null
     val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
     if (title.isEmpty()) return null
-    if (GROUP_TITLE.containsMatchIn(title)) return null
-    if (store.blocked.any { JecReplyMemory.norm(it) == JecReplyMemory.norm(title) }) return null
+    if (JecReplyMemory.isGroupTitle(title)) return null
+    if (JecReplyMemory.isBlocked(title, store.blocked)) return null
     if (!canReply(notification)) return null
     val text = messageText(notification, extras, title) ?: return null
     return title to text
@@ -133,24 +129,17 @@ object JecReplyListener {
       val last = style.messages.lastOrNull() ?: return null
       val sender = last.person?.name?.toString()?.trim().orEmpty()
       // In a group the last message's person is whoever wrote, not the chat; in a 1:1 both are the contact.
-      if (sender.isNotEmpty() && !sameName(sender, title)) return null
+      if (sender.isNotEmpty() && !JecReplyMemory.sameName(sender, title)) return null
       return last.text?.toString()?.trim()?.ifEmpty { null }
     }
     var text = (extras.getCharSequence(Notification.EXTRA_TEXT)
       ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT))?.toString()?.trim().orEmpty()
-    val legacy = LEGACY_AUTHOR.matchEntire(text)
+    val legacy = JecReplyMemory.splitLegacyAuthor(text)
     if (legacy != null) {
-      val author = legacy.groupValues[1].trim()
-      if (!sameName(author, title)) return null
-      text = legacy.groupValues[2].trim()
+      val (author, message) = legacy
+      if (!JecReplyMemory.sameName(author, title)) return null
+      text = message
     }
     return text.ifEmpty { null }
-  }
-
-  private fun sameName(a: String, b: String): Boolean {
-    val x = JecReplyMemory.norm(a)
-    val y = JecReplyMemory.norm(b)
-    if (x.isEmpty() || y.isEmpty()) return false
-    return x == y || x.contains(y) || y.contains(x)
   }
 }
