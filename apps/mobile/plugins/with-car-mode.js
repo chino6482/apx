@@ -71,6 +71,10 @@ function withCarMode(config) {
     app.receiver = put(app.receiver ?? [], {
       $: { "android:name": `${PKG}.CarActionReceiver`, "android:exported": "false" },
     });
+    // Not exported either: the "Respuestas JEC" draft's Enviar / Editar / Descartar buttons.
+    app.receiver = put(app.receiver, {
+      $: { "android:name": `${PKG}.responder.JecReplyReceiver`, "android:exported": "false" },
+    });
     // The home-screen widget; exported because the launcher (and Android Auto, once it shows phone widgets) binds it.
     app.receiver = put(app.receiver, {
       $: {

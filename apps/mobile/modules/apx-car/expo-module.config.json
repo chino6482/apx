@@ -1,6 +1,6 @@
 {
   "platforms": ["android"],
   "android": {
-    "modules": ["dev.apx.car.ApxCarModule"]
+    "modules": ["dev.apx.car.ApxCarModule", "dev.apx.car.responder.JecResponderModule"]
   }
 }

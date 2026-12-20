@@ -11,6 +11,7 @@ import android.service.notification.StatusBarNotification
 import android.util.Log
 import androidx.car.app.connection.CarConnection
 import androidx.lifecycle.Observer
+import dev.apx.car.responder.JecReplyListener
 
 /**
  * Sees the owner start driving: Android Auto's session notification and Google Maps' navigation notification, two
@@ -60,8 +61,19 @@ class ApxCarListener : NotificationListenerService() {
   }
 
   override fun onNotificationPosted(item: StatusBarNotification) {
+    // "Respuestas JEC" (dev.apx.car.responder) watches WhatsApp here, before the car-mode filter: it needs the same
+    // notification access but not car mode.
+    JecReplyListener.onPosted(applicationContext, item)
     if (!relevant(item)) return
     refresh(confirmed = false)
+  }
+
+  /** Every notification on screen now: the WhatsApp responder looks here for the chat's reply action. */
+  fun activeItems(): Array<StatusBarNotification>? = try {
+    activeNotifications
+  } catch (error: RuntimeException) {
+    Log.w(TAG, "could not read notifications: ${error.javaClass.simpleName}")
+    null
   }
 
   override fun onNotificationRemoved(item: StatusBarNotification) {
@@ -159,6 +171,9 @@ class ApxCarListener : NotificationListenerService() {
     private var instance: ApxCarListener? = null
 
     val connected: Boolean get() = instance != null
+
+    /** The bound listener, or null while Android has it unbound. */
+    fun current(): ApxCarListener? = instance
 
     /**
      * Asks Android to connect the listener again when it is allowed but not running: an app update can leave it

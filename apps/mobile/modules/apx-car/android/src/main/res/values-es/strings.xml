@@ -64,4 +64,20 @@
     <string name="apx_car_errand_searching">Buscando un lugar cerca…</string>
     <string name="apx_car_errand_none_near">No encontré un lugar cerca para esto</string>
     <string name="apx_car_errand_no_location">No pude saber dónde estás</string>
+
+    <!-- "Respuestas JEC": borradores de WhatsApp, respuestas y avisos. -->
+    <string name="jec_reply_channel">Respuestas JEC</string>
+    <string name="jec_reply_channel_description">Borradores de las respuestas que JEC escribe para WhatsApp, con Enviar, Editar y Descartar.</string>
+    <string name="jec_info_channel">Respuestas JEC: avisos</string>
+    <string name="jec_info_channel_description">Lo que JEC envió y lo que no pudo hacer.</string>
+    <string name="jec_draft_title">Borrador para %1$s</string>
+    <string name="jec_action_send">Enviar</string>
+    <string name="jec_action_edit">Editar</string>
+    <string name="jec_action_discard">Descartar</string>
+    <string name="jec_edit_label">Editar la respuesta</string>
+    <string name="jec_sent_title">Respondí a %1$s</string>
+    <string name="jec_error_generate">No pude generar la respuesta</string>
+    <string name="jec_error_send">No pude enviar a %1$s</string>
+    <string name="jec_whatsapp_open">WhatsApp ya está abierto, no envié</string>
+    <string name="jec_send_failed">Falló el envío (%1$s)</string>
 </resources>

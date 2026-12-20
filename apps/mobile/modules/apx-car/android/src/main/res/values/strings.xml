@@ -65,4 +65,20 @@
     <string name="apx_car_errand_searching">Looking for a place near you…</string>
     <string name="apx_car_errand_none_near">No place near you for this</string>
     <string name="apx_car_errand_no_location">Could not tell where you are</string>
+
+    <!-- "JEC replies": WhatsApp drafts, replies and notices. -->
+    <string name="jec_reply_channel">JEC replies</string>
+    <string name="jec_reply_channel_description">Drafts of the replies JEC writes for WhatsApp, with Send, Edit and Discard.</string>
+    <string name="jec_info_channel">JEC replies: notices</string>
+    <string name="jec_info_channel_description">What JEC sent, and what it could not do.</string>
+    <string name="jec_draft_title">Draft for %1$s</string>
+    <string name="jec_action_send">Send</string>
+    <string name="jec_action_edit">Edit</string>
+    <string name="jec_action_discard">Discard</string>
+    <string name="jec_edit_label">Edit the reply</string>
+    <string name="jec_sent_title">Replied to %1$s</string>
+    <string name="jec_error_generate">Could not write the reply</string>
+    <string name="jec_error_send">Could not send to %1$s</string>
+    <string name="jec_whatsapp_open">WhatsApp is already open, nothing was sent</string>
+    <string name="jec_send_failed">Sending failed (%1$s)</string>
 </resources>

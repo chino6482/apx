@@ -30,6 +30,7 @@ import { MoreDetailPage } from "./pages/MoreDetailPage";
 import { type MoreId, MorePage } from "./pages/MorePage";
 import { NewProjectPage } from "./pages/NewProjectPage";
 import { NewTaskPage } from "./pages/NewTaskPage";
+import { ResponderPage } from "./pages/ResponderPage";
 import { RoutineDetailPage } from "./pages/RoutineDetailPage";
 import { RoutineEditPage } from "./pages/RoutineEditPage";
 import { RoutinesPage } from "./pages/RoutinesPage";
@@ -355,6 +356,8 @@ export function WorkspaceScreen({
                 actions={routineActions}
               />
             );
+          case "responder":
+            return <ResponderPage back={back} />;
           case "about":
             return <AboutPage data={workspace.data} url={creds.url} back={back} load={workspace.serverInfo} />;
           case "files":
