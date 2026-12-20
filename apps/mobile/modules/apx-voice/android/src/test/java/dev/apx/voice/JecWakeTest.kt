@@ -18,6 +18,8 @@ class JecWakeTest {
     for (said in listOf(
       "Jec", "jec", "Jec.", "¡Jec!", "Yec", "Jek", "Yek", "Jeck", "Jex", "J. E. C.", "JEC",
       "Jec, prende la linterna", "jec cuanta bateria tengo",
+      // Como lo pronuncia el dueño (nota de voz, 20/12/2026): "Jack".
+      "Jack", "jack", "Jack.", "¡Jack!", "Yack", "Yak", "Jac", "Jaque", "Jack, prende la linterna",
     )) {
       assertNotNull("\"$said\" must wake", JecWake.matches(said))
     }
@@ -28,6 +30,7 @@ class JecWakeTest {
       "Oye JecAgent", "oye, jec agent", "Oye YecAgent", "Hola JecAgent", "hola jec agent", "Ok JecAgent", "okay yec agent",
       "ok jecagente", "ey jecagent", "okjecagent", "oyejecagent", "Hola, JecAgent.",
       "Oye Jec", "oye, jec", "Hola Jec", "Ok Jec", "ok yec", "ey jec", "okjec", "oyejec", "hola jec.",
+      "Oye Jack", "oye, jack", "Hola Jack", "Ok Jack", "ok jack", "ey jack", "okjack", "oyejack", "hola jack.",
     )) {
       assertNotNull("\"$said\" must wake", JecWake.matches(said))
     }
@@ -56,7 +59,7 @@ class JecWakeTest {
   }
 
   @Test fun thePhrasesAreTheOnesSavedOnTheCore() {
-    assertEquals(listOf("Jec", "JecAgent", "Oye Jec", "Hola Jec", "Ok Jec"), JecWake.PHRASES)
+    assertEquals(listOf("Jec", "Jack", "JecAgent", "Oye Jack", "Hola Jack", "Ok Jack"), JecWake.PHRASES)
     assertTrue(JecWake.PHRASES.none { it.contains("Pino") || it.contains("Che") })
     for (phrase in JecWake.PHRASES) assertNotNull("\"$phrase\" must wake", JecWake.matches(phrase))
   }

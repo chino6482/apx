@@ -11,8 +11,9 @@ import kotlin.math.min
  * needs a call word before the name, so "JecAgent" said alone would not wake it, and its call words still include
  * "Che". The phone checks the transcript the core sends back (voice.wake returns the words it heard) with this rule:
  * the name alone or after "Oye / Hola / Ok", one whisper slip of a letter allowed ("YecAgent"), and nothing with
- * "Che" or the agent's name. The phrases saved on the core stay ["JecAgent", "Oye JecAgent", "Hola JecAgent",
- * "Ok JecAgent"] (src/wakeWords.ts JEC_WAKE_WORDS) so the computer listens for the same name.
+ * "Che" or the agent's name. The phrases saved on the core stay ["Jec", "Jack", "JecAgent", "Oye Jack", "Hola Jack",
+ * "Ok Jack"] (src/wakeWords.ts JEC_WAKE_WORDS) so the computer listens for the same name. The owner says it "Jack"
+ * (his voice note, 20/12/2026), so both spellings wake it.
  */
 object JecWake {
   /** The name as a sound: lower case, no accents, no spaces. */
@@ -22,13 +23,13 @@ object JecWake {
   const val SHORT = "jec"
 
   /** The phrases the core holds by default; the first one is the short name alone (the phone matches it). */
-  val PHRASES = listOf("Jec", "JecAgent", "Oye Jec", "Hola Jec", "Ok Jec")
+  val PHRASES = listOf("Jec", "Jack", "JecAgent", "Oye Jack", "Hola Jack", "Ok Jack")
 
   /**
    * How whisper writes the short name ("Jec", "Yec", "Jek", ...). It is one syllable, so nothing near counts: a word
    * one keystroke away ("que", "fe", "je") is not the name and must not wake the phone.
    */
-  private val SHORT_OK = setOf("jec", "yec", "jek", "yek", "jeck", "yeck", "jex", "yex", "gec", "jecq")
+  private val SHORT_OK = setOf("jec", "yec", "jek", "yek", "jeck", "yeck", "jex", "yex", "jack", "yack", "jak", "yac", "yak", "jac", "jaq", "jaque", "jacke", "yaque")
 
   /** What whisper writes before the name. "Che" is left out on purpose. */
   private val CALLS = setOf("ok", "oka", "okey", "okay", "okei", "oc", "o", "oye", "hola", "hi", "ey", "ei", "eh")
