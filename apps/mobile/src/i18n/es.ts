@@ -15,7 +15,7 @@ export const es: Record<Key, string> = {
     "Permite que tus agentes pidan la ubicación actual de tu teléfono. También necesita el permiso de ubicación del teléfono.",
   privacyTrips: "Ubicación durante viajes",
   privacyTripsHelp:
-    "Comparte ubicación para recados mientras manejás. Al apagarla también se detienen los recados; al encenderla no se inicia un viaje.",
+    "Comparte ubicación para recados mientras manejas. Al apagarla también se detienen los recados; al encenderla no se inicia un viaje.",
   privacyStats: "Estadísticas anónimas de uso",
   privacyStatsHelp:
     "Comparte cantidades anónimas de uso, no mensajes ni ubicación. Es la misma opción que en tu computadora.",
@@ -910,10 +910,10 @@ export const es: Record<Key, string> = {
   stateDropped: "Descartada",
   statePending: "Pendiente",
   carMode: "En el auto",
-  carModeSub: "Recados cerca de tu camino mientras manejás",
+  carModeSub: "Recados cerca de tu camino mientras manejas",
   carUnavailable: "El modo auto necesita la app de Android más nueva.",
   carSwitch: "Usar este teléfono para recados",
-  carSwitchHelp: "Mientras manejás, JecAgent te avisa cuando pasás cerca de un lugar para un recado pendiente.",
+  carSwitchHelp: "Mientras manejas, JecAgent te avisa cuando pasas cerca de un lugar para un recado pendiente.",
   carCoreOff:
     "Los recados en el camino están apagados en @@JecAgent@@. Encendelos en @@JecAgent@@ en tu computadora, en Ajustes › En el auto.",
   carNeeds: "Qué necesita",
@@ -948,7 +948,7 @@ export const es: Record<Key, string> = {
   carNoTrip: "No hay un viaje en curso",
   carNoTripBody: "El viaje empieza solo cuando se conecta el auto.",
   carNothingNear: "Nada cerca por ahora",
-  carNothingNearBody: "JecAgent te avisa cuando pasás cerca de un lugar para un recado.",
+  carNothingNearBody: "JecAgent te avisa cuando pasas cerca de un lugar para un recado.",
   carErrands: "Recados pendientes",
   carOsmCredit: "Lugares © colaboradores de OpenStreetMap",
   carAnswerGo: "Voy",
