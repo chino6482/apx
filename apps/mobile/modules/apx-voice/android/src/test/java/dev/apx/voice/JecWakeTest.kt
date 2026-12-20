@@ -14,34 +14,49 @@ class JecWakeTest {
     }
   }
 
+  @Test fun theShortNameAloneWakes() {
+    for (said in listOf(
+      "Jec", "jec", "Jec.", "¡Jec!", "Yec", "Jek", "Yek", "Jeck", "Jex", "J. E. C.", "JEC",
+      "Jec, prende la linterna", "jec cuanta bateria tengo",
+    )) {
+      assertNotNull("\"$said\" must wake", JecWake.matches(said))
+    }
+  }
+
   @Test fun theVariantsWithACallWordWake() {
     for (said in listOf(
       "Oye JecAgent", "oye, jec agent", "Oye YecAgent", "Hola JecAgent", "hola jec agent", "Ok JecAgent", "okay yec agent",
       "ok jecagente", "ey jecagent", "okjecagent", "oyejecagent", "Hola, JecAgent.",
+      "Oye Jec", "oye, jec", "Hola Jec", "Ok Jec", "ok yec", "ey jec", "okjec", "oyejec", "hola jec.",
     )) {
       assertNotNull("\"$said\" must wake", JecWake.matches(said))
     }
   }
 
   @Test fun cheAndTheAgentsNameNeverWake() {
-    for (said in listOf("Che JecAgent", "che pino", "Ok Pino", "Hey Pino", "Hola Pino", "Pino", "Oye Pino", "Hola", "ok", "")) {
+    for (said in listOf("Che JecAgent", "Che Jec", "che pino", "Ok Pino", "Hey Pino", "Hola Pino", "Pino", "Oye Pino", "Hola", "ok", "")) {
       assertNull("\"$said\" must not wake", JecWake.matches(said))
     }
     assertTrue(JecWake.denied("Che Pino"))
     assertTrue(JecWake.denied("Ok Pino"))
     assertTrue(JecWake.denied("Che JecAgent"))
+    assertTrue(JecWake.denied("Che Jec"))
     assertFalse(JecWake.denied("Oye JecAgent"))
     assertFalse(JecWake.denied("JecAgent"))
+    assertFalse(JecWake.denied("Jec"))
   }
 
   @Test fun otherWordsAreNotTheName() {
-    for (said in listOf("que hora es", "prende la linterna", "hola que tal", "buenos dias", "jec", "agent", "yeah")) {
+    for (said in listOf(
+      "que hora es", "prende la linterna", "hola que tal", "buenos dias", "agent", "yeah", "je", "fe", "que", "jefe",
+      "red", "fue", "ver", "ya", "ok", "oye",
+    )) {
       assertNull("\"$said\" is not the name", JecWake.matches(said))
     }
   }
 
   @Test fun thePhrasesAreTheOnesSavedOnTheCore() {
-    assertEquals(listOf("JecAgent", "Oye JecAgent", "Hola JecAgent", "Ok JecAgent"), JecWake.PHRASES)
+    assertEquals(listOf("Jec", "JecAgent", "Oye Jec", "Hola Jec", "Ok Jec"), JecWake.PHRASES)
     assertTrue(JecWake.PHRASES.none { it.contains("Pino") || it.contains("Che") })
     for (phrase in JecWake.PHRASES) assertNotNull("\"$phrase\" must wake", JecWake.matches(phrase))
   }

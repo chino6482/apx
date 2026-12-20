@@ -37,7 +37,7 @@ test("a failed read says APX's voice could not be read, and Retry reads it again
   expect(await view.findByText(t("voiceUnreachable"))).toBeVisible();
   expect(view.queryByText(t("voiceWakeOff"))).toBeNull();
   await act(async () => fireEvent.press(view.getByRole("button", { name: t("retry") })));
-  expect(await view.findByText("Oye JecAgent")).toBeVisible();
+  expect(await view.findByText("Oye Jec")).toBeVisible();
   expect(view.queryByText(t("voiceUnreachable"))).toBeNull();
   expect(view.getByText(t("voiceWakeHere"))).toBeVisible();
 });
@@ -57,7 +57,7 @@ test("the screen reads again when the app comes back and when the core reconnect
   await act(async () => {
     for (const listen of listeners) listen("active");
   });
-  expect(await view.findByText("Hola JecAgent")).toBeVisible();
+  expect(await view.findByText("Hola Jec")).toBeVisible();
 
   expect(view.queryByText(t("voiceUnreachable"))).toBeNull();
 
@@ -95,21 +95,30 @@ test("phrases are chips: add with the field, remove with the x, and go back to J
   expect(view.getByText(t("voicePhrasesShared"))).toBeVisible();
 
   await act(async () =>
-    fireEvent.press(view.getByRole("button", { name: t("voicePhraseRemove", { phrase: "Ok JecAgent" }) })),
+    fireEvent.press(view.getByRole("button", { name: t("voicePhraseRemove", { phrase: "Ok Jec" }) })),
   );
-  expect(saveWords).toHaveBeenLastCalledWith(["JecAgent", "Oye JecAgent", "Hola JecAgent", "Hey JecAgent"]);
+  expect(saveWords).toHaveBeenLastCalledWith(["Jec", "JecAgent", "Oye Jec", "Hola Jec", "Hey JecAgent"]);
 
   await act(async () => fireEvent.press(view.getByRole("button", { name: t("voicePhrasesReset") })));
   // Back to the usual ones writes JecAgent's phrases: an empty list would bring "Ok Pino / Che Pino" back.
   expect(saveWords).toHaveBeenLastCalledWith(jec);
-  await waitFor(() => expect(view.getByText("Ok JecAgent")).toBeVisible());
+  await waitFor(() => expect(view.getByText("Ok Jec")).toBeVisible());
   expect(view.getByText(t("voicePhrasesUsual"))).toBeVisible();
+});
+
+test("the first list JecAgent saved (without the short name) is updated to the one with Jec", async () => {
+  const before = ["JecAgent", "Oye JecAgent", "Hola JecAgent", "Ok JecAgent"];
+  const { ui, saveWords } = mount(async () => loaded(before));
+  const view = await ui;
+  await waitFor(() => expect(saveWords).toHaveBeenCalledWith(jec));
+  expect(await view.findByText("Jec")).toBeVisible();
+  expect(view.queryByText("Ok JecAgent")).toBeNull();
 });
 
 test("calls not ready on the computer says so, and the phrases still show", async () => {
   const view = await mount(async () => loaded(jec, false)).ui;
   expect(await view.findByText(t("voiceWakeOff"))).toBeVisible();
-  expect(view.getByText("Ok JecAgent")).toBeVisible();
+  expect(view.getByText("Ok Jec")).toBeVisible();
 });
 
 test("a later failed read keeps the phrases it had and says it could not read them", async () => {
@@ -123,11 +132,11 @@ test("a later failed read keeps the phrases it had and says it could not read th
     return { remove: jest.fn() } as never;
   });
   const view = await mount(load).ui;
-  expect(await view.findByText("Oye JecAgent")).toBeVisible();
+  expect(await view.findByText("Oye Jec")).toBeVisible();
   await act(async () => {
     for (const listen of listeners) listen("active");
   });
   expect(await view.findByText(t("voiceUnreachable"))).toBeVisible();
-  expect(view.getByText("Oye JecAgent")).toBeVisible();
+  expect(view.getByText("Oye Jec")).toBeVisible();
   expect(load).toHaveBeenCalledTimes(2);
 });

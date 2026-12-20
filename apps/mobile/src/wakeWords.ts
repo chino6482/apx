@@ -25,17 +25,24 @@ export function isUsual(words: readonly string[], name: string): boolean {
  * the other three the core matches too. The core stores them like any other list (voice.set wake_words), shared with
  * the computer, so both listen for the same name.
  */
-export const JEC_WAKE_WORDS = ["JecAgent", "Oye JecAgent", "Hola JecAgent", "Ok JecAgent"];
+export const JEC_WAKE_WORDS = ["Jec", "JecAgent", "Oye Jec", "Hola Jec", "Ok Jec"];
+
+/** JecAgent's first phrases (before "Jec" alone was added): still JecAgent's, so they are updated. */
+const JEC_WAKE_WORDS_BEFORE = ["JecAgent", "Oye JecAgent", "Hola JecAgent", "Ok JecAgent"];
+
+const sameList = (words: readonly string[], list: readonly string[]) =>
+  words.length === list.length && words.every((w, i) => same(w, list[i] ?? ""));
 
 /** Whether the phrases on the core are exactly JecAgent's own. */
 export function isJecUsual(words: readonly string[]): boolean {
-  return words.length === JEC_WAKE_WORDS.length && words.every((w, i) => same(w, JEC_WAKE_WORDS[i] ?? ""));
+  return sameList(words, JEC_WAKE_WORDS);
 }
 
-/** A list still untouched by the owner: nothing set, or what the core makes from the agent's name (Ok Pino / Che
- *  Pino / Hey Pino). JecAgent writes its own phrases over those; a list the owner changed is left alone. */
+/** A list still untouched by the owner: nothing set, what the core makes from the agent's name (Ok Pino / Che
+ *  Pino / Hey Pino), or JecAgent's own first list. JecAgent writes its current phrases over those; a list the
+ *  owner changed is left alone. */
 export function needsJecWords(words: readonly string[], name: string): boolean {
-  return words.length === 0 || isUsual(words, name);
+  return words.length === 0 || isUsual(words, name) || sameList(words, JEC_WAKE_WORDS_BEFORE);
 }
 
 /** The list with one more phrase; the same list when it is too short or long, already there, or the list is full. */

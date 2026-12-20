@@ -18,8 +18,17 @@ object JecWake {
   /** The name as a sound: lower case, no accents, no spaces. */
   const val NAME = "jecagent"
 
-  /** The phrases the core holds by default; the first one is the name alone (the phone matches it). */
-  val PHRASES = listOf("JecAgent", "Oye JecAgent", "Hola JecAgent", "Ok JecAgent")
+  /** The short name the owner uses: just "Jec" (the owner asked for it, 20/12/2026). */
+  const val SHORT = "jec"
+
+  /** The phrases the core holds by default; the first one is the short name alone (the phone matches it). */
+  val PHRASES = listOf("Jec", "JecAgent", "Oye Jec", "Hola Jec", "Ok Jec")
+
+  /**
+   * How whisper writes the short name ("Jec", "Yec", "Jek", ...). It is one syllable, so nothing near counts: a word
+   * one keystroke away ("que", "fe", "je") is not the name and must not wake the phone.
+   */
+  private val SHORT_OK = setOf("jec", "yec", "jek", "yek", "jeck", "yeck", "jex", "yex", "gec", "jecq")
 
   /** What whisper writes before the name. "Che" is left out on purpose. */
   private val CALLS = setOf("ok", "oka", "okey", "okay", "okei", "oc", "o", "oye", "hola", "hi", "ey", "ei", "eh")
@@ -60,34 +69,45 @@ object JecWake {
 
   private fun near(heard: String): Boolean = distance(heard, NAME) <= max(1, NAME.length / 5)
 
+  /** Whether a word is the short name as it sounds ("Jec", "Yec", "Jek"): exact, no near misses. */
+  private fun short(word: String): Boolean = sound(word) in SHORT_OK
+
   /** The clip names someone else ("Che Pino", "Ok Pino", "Hey Pino"): it must not wake JecAgent. */
   fun denied(text: String): Boolean = plain(text).split(" ").any { it.isNotEmpty() && it in OTHER }
 
-  /** The phrase heard ("JecAgent", "oye jecagent", "hola yec agent"), or null when it is not its name. */
+  /** The phrase heard ("Jec", "JecAgent", "oye jec", "hola yec agent"), or null when it is not its name. */
   fun matches(text: String): String? {
     val words = plain(text).split(" ").filter { it.isNotEmpty() }
     if (words.isEmpty() || words.size > 8) return null
-    // The name alone, said first: "JecAgent", "JecAgent, prende la linterna", "YecAgent".
+    // The short name alone, said first: "Jec", "Yec", "Jec, prende la linterna".
+    if (short(words[0])) return "Jec"
+    // Whisper writing the letters apart: "J. E. C." comes out as three words.
+    if (words.size >= 3 && words[0] == "j" && words[1] == "e" && words[2] == "c") return "Jec"
+    // The long name alone, said first: "JecAgent", "JecAgent, prende la linterna", "YecAgent".
     if (near(sound(words[0]))) return "JecAgent"
     // The name split in two, alone: "jec agent".
     if (words.size >= 2 && near(sound(words[0] + words[1]))) return "JecAgent"
-    // A call word and the name: "oye jecagent", "hola jec agent", "ok yecagent".
+    // A call word and the name, short or long: "oye jec", "hola jec", "ok jecagent", "hola jec agent".
     for (i in 0 until min(2, words.size)) {
       val w = words[i]
       val call = CALLS.firstOrNull { it == w } ?: CALLS.firstOrNull { it.length >= 2 && sound(it) == sound(w) } ?: continue
+      if (i + 1 >= words.size) continue
+      if (short(words[i + 1])) return "$call Jec"
       for (join in 1..2) {
         if (i + join >= words.size) break
         val heard = sound(words.subList(i + 1, i + 1 + join).joinToString(""))
         if (near(heard)) return "$call JecAgent"
       }
     }
-    // Said fast, the call word and the name come out as one word: "oyejecagent", "okjecagent".
+    // Said fast, the call word and the name come out as one word: "oyejec", "okjec", "oyejecagent".
     for (i in 0 until min(2, words.size)) {
       val glued = sound(words[i])
       for (c in CALLS) {
         val call = sound(c)
         if (call.length < 2 || !glued.startsWith(call)) continue
-        if (near(glued.substring(call.length))) return "$c JecAgent"
+        val rest = glued.substring(call.length)
+        if (short(rest)) return "$c Jec"
+        if (near(rest)) return "$c JecAgent"
       }
     }
     return null
