@@ -31,6 +31,16 @@ object JecWake {
    */
   private val SHORT_OK = setOf("jec", "yec", "jek", "yek", "jeck", "yeck", "jex", "yex", "jack", "yack", "jak", "yac", "yak", "jac", "jaq", "jaque", "jacke", "yaque")
 
+  /**
+   * How whisper (base model, clips of a second) writes the short name when the owner says it: with so little audio it
+   * has no context and the word comes out as a look-alike ("Ok, Dick.", "Ok, dié.", "¡Gie!", "¡DEC!"). These are the
+   * sound() forms the phone's log showed on 20/12/2026. Only what whisper wrote, so "que", "fe" or "jefe" never wake.
+   */
+  private val SLIPS = setOf("dick", "dic", "dik", "dyck", "dek", "dec", "dye", "gi", "di", "yi")
+
+  /** Slips that count only after a call word ("Ok, yeah!"): alone they are too common ("yeah"). */
+  private val SLIPS_CALL = setOf("yea", "ye")
+
   /** What whisper writes before the name. "Che" is left out on purpose. */
   private val CALLS = setOf("ok", "oka", "okey", "okay", "okei", "oc", "o", "oye", "hola", "hi", "ey", "ei", "eh")
 
@@ -70,8 +80,11 @@ object JecWake {
 
   private fun near(heard: String): Boolean = distance(heard, NAME) <= max(1, NAME.length / 5)
 
-  /** Whether a word is the short name as it sounds ("Jec", "Yec", "Jek"): exact, no near misses. */
-  private fun short(word: String): Boolean = sound(word) in SHORT_OK
+  /** Whether a word is the short name as it sounds ("Jec", "Yec", "Jek") or a slip whisper makes of it. */
+  private fun short(word: String, afterCall: Boolean = false): Boolean {
+    val s = sound(word)
+    return s in SHORT_OK || s in SLIPS || (afterCall && s in SLIPS_CALL)
+  }
 
   /** The clip names someone else ("Che Pino", "Ok Pino", "Hey Pino"): it must not wake JecAgent. */
   fun denied(text: String): Boolean = plain(text).split(" ").any { it.isNotEmpty() && it in OTHER }
@@ -93,7 +106,7 @@ object JecWake {
       val w = words[i]
       val call = CALLS.firstOrNull { it == w } ?: CALLS.firstOrNull { it.length >= 2 && sound(it) == sound(w) } ?: continue
       if (i + 1 >= words.size) continue
-      if (short(words[i + 1])) return "$call Jec"
+      if (short(words[i + 1], true)) return "$call Jec"
       for (join in 1..2) {
         if (i + join >= words.size) break
         val heard = sound(words.subList(i + 1, i + 1 + join).joinToString(""))
@@ -107,7 +120,7 @@ object JecWake {
         val call = sound(c)
         if (call.length < 2 || !glued.startsWith(call)) continue
         val rest = glued.substring(call.length)
-        if (short(rest)) return "$c Jec"
+        if (short(rest, true)) return "$c Jec"
         if (near(rest)) return "$c JecAgent"
       }
     }

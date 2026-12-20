@@ -36,6 +36,16 @@ class JecWakeTest {
     }
   }
 
+  @Test fun theSlipsWhisperMakesOfTheNameWake() {
+    // Lo que whisper (modelo base) escribio en el log del telefono cuando el dueño dijo "Ok, Jec" / "Jec" (20/12/2026).
+    for (said in listOf(
+      "Ok, Dick.", "Ok, Dick", "Ok, dié.", "Ok, dié", "Ok, ¡Dic!", "Ok, dic", "Ok, dye", "Ok, dek!", "Ok, dec",
+      "Ok, yeah!", "Ok, yea", "Dick", "Dick.", "Dic", "dié", "Dye", "Dek", "Gie", "¡Gie!",
+    )) {
+      assertNotNull("\"$said\" must wake", JecWake.matches(said))
+    }
+  }
+
   @Test fun cheAndTheAgentsNameNeverWake() {
     for (said in listOf("Che JecAgent", "Che Jec", "che pino", "Ok Pino", "Hey Pino", "Hola Pino", "Pino", "Oye Pino", "Hola", "ok", "")) {
       assertNull("\"$said\" must not wake", JecWake.matches(said))
