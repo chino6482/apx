@@ -31,6 +31,8 @@ class VoiceService : Service() {
   private lateinit var settings: Settings
   private var wake: WakeListener? = null
   @Volatile private var call: CallSession? = null
+  /** La llamada rápida: saludo, orden y respuesta en el teléfono, sin pasar por la PC. */
+  @Volatile private var fast: FastCall? = null
   @Volatile private var callFromWake = false
   private var lock: PowerManager.WakeLock? = null
   @Volatile private var checking = false
@@ -84,7 +86,7 @@ class VoiceService : Service() {
       starts.cancel()
       call?.hangUp()
     }
-    if (call != null || pending?.let { starts.valid(it) } == true) return
+    if (call != null || fast != null || pending?.let { starts.valid(it) } == true) return
     if (settings.wake && settings.paired()) {
       listen()
       notify(notification(false))
@@ -135,7 +137,7 @@ class VoiceService : Service() {
   /** Asks the core whether a short clip was the voice's name; one at a time, not more than one every 1.2 s. */
   private fun check(clip: ByteArray, ms: Int) {
     val now = System.currentTimeMillis()
-    if (checking || now - lastCheck < 1200 || call != null || !settings.wake || !settings.paired()) return
+    if (checking || now - lastCheck < 1200 || call != null || fast != null || !settings.wake || !settings.paired()) return
     val ticket = starts.ticket(wake = true)
     checking = true
     lastCheck = now
@@ -153,10 +155,13 @@ class VoiceService : Service() {
         val awake = jec != null || (coreSays && !JecWake.denied(text))
         Log.d(TAG, "wake check ${ms}ms: core=$coreSays jec=${jec ?: "-"} denied=${JecWake.denied(text)} text=\"$text\" -> $awake")
         if (awake) {
-          val prepared = Greeting.current(this, core)
+          // La llamada rápida no necesita el saludo grabado de la PC: saluda el teléfono y resuelve todo ahí.
+          val quick = FastCall.canRun(this)
+          val prepared = if (quick) null else Greeting.current(this, core)
           main.post {
             starts.run(ticket) {
-              if (settings.wake && settings.paired()) startCall("quick", null, null, false, greet = true, prepared = prepared)
+              if (!settings.wake || !settings.paired()) return@run
+              if (quick) startFast() else startCall("quick", null, null, false, greet = true, prepared = prepared)
             }
           }
         }
@@ -168,11 +173,47 @@ class VoiceService : Service() {
     }
   }
 
+  /**
+   * La llamada rápida que abre el nombre dicho: el teléfono saluda, escucha con su reconocimiento de voz y contesta
+   * con el modelo guardado en la app; los comandos del teléfono los hace él mismo y lo que es para Pino se le manda.
+   */
+  private fun startFast() {
+    if (call != null || fast != null) return settle()
+    if (!settings.paired() || !settings.wake) return settle()
+    starts.cancel()
+    val ticket = starts.ticket(wake = true)
+    pending = ticket
+    wake?.stop()
+    wake = null
+    main.removeCallbacks(warm)
+    notify(notification(true))
+    show(false)
+    // El escucha del nombre suelta el micrófono antes de que el reconocedor lo tome.
+    main.postDelayed({
+      starts.run(ticket) {
+        pending = null
+        if (!settings.paired() || !settings.wake) return@run
+        var started: FastCall? = null
+        val fc = FastCall(this, settings) { reason ->
+          main.post {
+            if (fast === started) fast = null
+            Log.i(TAG, "back from the fast call: $reason")
+            main.postDelayed({ if (call == null && fast == null) settle() }, 700)
+          }
+        }
+        started = fc
+        fast = fc
+        fc.start()
+      }
+    }, 250)
+  }
+
   private fun startCall(mode: String, agent: String?, thread: String?, full: Boolean, greet: Boolean = false, prepared: ByteArray? = null) {
     if (call != null) {
       show(full)
       return
     }
+    fast?.cancel()
     if (!settings.paired() || (greet && !settings.wake)) return settle()
     starts.cancel()
     val ticket = starts.ticket(wake = greet)
@@ -234,7 +275,7 @@ class VoiceService : Service() {
   }
 
   private fun foreground(): Boolean = try {
-    val n = notification(call != null)
+    val n = notification(call != null || fast != null)
     if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
     else startForeground(ID, n)
     true
@@ -274,6 +315,7 @@ class VoiceService : Service() {
 
   fun stopWake() {
     starts.cancelWake()
+    fast?.cancel()
     if (callFromWake) call?.cancelPendingStart()
     main.post {
       wake?.stop()
@@ -285,6 +327,7 @@ class VoiceService : Service() {
 
   fun hangUp() {
     starts.cancel()
+    fast?.cancel()
     call?.hangUp()
     main.post {
       settle()
@@ -293,6 +336,7 @@ class VoiceService : Service() {
 
   fun forget() {
     starts.close()
+    fast?.cancel()
     call?.hangUp()
     main.post {
       main.removeCallbacksAndMessages(null)
