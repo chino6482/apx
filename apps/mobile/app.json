@@ -1,18 +1,27 @@
 {
   "expo": {
-    "name": "APX",
-    "slug": "apx",
-    "scheme": "apx",
-    "version": "2.0.10",
+    "name": "JecAgent",
+    "slug": "jecagent",
+    "scheme": "jecagent",
+    "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
-    "icon": "../desktop/assets/icon.png",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/adaptive-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0A1622"
+    },
     "ios": {
-      "bundleIdentifier": "dev.apx.mobile",
+      "bundleIdentifier": "dev.jec.agent",
       "supportsTablet": true
     },
     "android": {
-      "package": "dev.apx.mobile"
+      "package": "dev.jec.agent",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0A1622"
+      }
     },
     "plugins": [
       [
