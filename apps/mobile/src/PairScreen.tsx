@@ -142,7 +142,7 @@ export function PairScreen({ link, onPaired }: { link: string | undefined; onPai
           <Text style={s.primaryText}>{t(busy ? "pairing" : "pair")}</Text>
         </Pressable>
       </ScrollView>
-      <Text style={s.version}>APX v{Constants.expoConfig?.version}</Text>
+      <Text style={s.version}>JecAgent v{Constants.expoConfig?.version}</Text>
     </KeyboardAvoidingView>
   );
 }
