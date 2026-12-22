@@ -275,4 +275,22 @@ class CommandRouterTest {
     // El texto libre no se parte en el "y".
     assertEquals(PhoneCommand.ReplyChat("si y manana paso"), parse("responde que sí y mañana paso"))
   }
+
+  @Test fun appNameAloneOpensIt() {
+    assertEquals(PhoneCommand.OpenApp(PhoneApp.WHATSAPP), parse("whatsapp"))
+    assertEquals(PhoneCommand.OpenApp(PhoneApp.WHATSAPP), parse("Wasap"))
+    assertEquals(PhoneCommand.OpenApp(PhoneApp.CALCULATOR), parse("la calculadora"))
+    assertEquals(PhoneCommand.OpenApp(PhoneApp.CAMERA), parse("cámara"))
+    // Una frase larga que solo menciona la app no se toma como comando.
+    assertNull(parse("hoy voy a revisar whatsapp con calma"))
+  }
+
+  @Test fun contactLookupByName() {
+    assertEquals(PhoneCommand.Dial("mama", null), parse("búscame en los contactos a mamá"))
+    // Tal como lo oye el modelo offline, con "busca me" separado y "contacto" en singular.
+    assertEquals(PhoneCommand.Dial("mama", null), parse("busca me en el los contacto a mama"))
+    assertEquals(PhoneCommand.Dial("juan perez", null), parse("busca a Juan Pérez en los contactos"))
+    assertEquals(PhoneCommand.OpenApp(PhoneApp.CONTACTS), parse("abre los contactos"))
+    assertNull(parse("mis contactos tienen muchos números"))
+  }
 }

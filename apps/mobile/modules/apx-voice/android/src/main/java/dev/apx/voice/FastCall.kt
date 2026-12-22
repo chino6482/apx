@@ -243,16 +243,14 @@ class FastCall(
     val memory = MemorySync.digest(context)
     work.execute {
       val reply = VoiceBrain.ask(store, said, history, memory)
-      main.post { if (!ended) respond(reply) }
+      if (ended) return@execute
+      // La entrega (a Pino o a la memoria) también aquí: es red, y en el hilo principal Android la corta.
+      val out = JecLocal.deliver(context, reply)
+      val line = out["reply"] as? String ?: return@execute
+      Log.i(TAG, "fast ${out["kind"]}: ${((out["said"] as? String) ?: line).take(90)}")
+      LocalChatStore.add(context, "jec", line)
+      main.post { if (!ended) say(line, record = false) }
     }
-  }
-
-  private fun respond(reply: VoiceBrain.Reply) {
-    if (ended) return
-    val out = JecLocal.deliver(context, reply)
-    val line = out["reply"] as? String ?: ""
-    LocalChatStore.add(context, "jec", line)
-    say(line, record = false)
   }
 
   private fun finishAfter(text: String) {

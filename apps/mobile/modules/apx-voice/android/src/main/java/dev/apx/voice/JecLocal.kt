@@ -29,7 +29,7 @@ object JecLocal {
         Log.i(TAG, "sent to Pino")
         return "Listo, se lo paso a Pino."
       } catch (e: Exception) {
-        Log.w(TAG, "Pino send failed: ${e.message}")
+        Log.w(TAG, "Pino send failed: ${e.javaClass.simpleName}: ${e.message}")
       }
     }
     Outbox.add(context, Outbox.PINO, text)

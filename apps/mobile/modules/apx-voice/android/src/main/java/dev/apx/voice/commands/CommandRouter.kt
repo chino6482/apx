@@ -236,7 +236,7 @@ object CommandRouter {
     return flashlight(words) ?: openApp(words) ?: battery(words) ?: clock(words, s) ?: timer(words)
       ?: alarm(words, now) ?: remind(words, now) ?: noteCmd(words) ?: screen(words) ?: dial(words) ?: where(s)
       ?: notifications(s) ?: notifSummary(words) ?: volume(words) ?: ringer(s) ?: airplane(words) ?: chat(words)
-      ?: agenda(s) ?: files(words)
+      ?: agenda(s) ?: files(words) ?: contacts(words) ?: bareApp(words)
   }
 
   private val JOINERS = setOf("y", "luego", "despues", "enseguida", "tambien")
@@ -362,6 +362,43 @@ object CommandRouter {
     if (target.isEmpty()) return null
     return PhoneApp.values().firstOrNull { app -> app.aliases.any { it == target } }?.let { PhoneCommand.OpenApp(it) }
   }
+
+  /**
+   * El nombre de la app a secas, sin "abre": "whatsapp", "la calculadora", "wasap". Hasta tres palabras. Las palabras
+   * que ya son parte de otros comandos ("alarma", "teléfono", "agenda") no abren nada solas.
+   */
+  private fun bareApp(words: List<String>): PhoneCommand? {
+    if (words.size > 3) return null
+    val target = words.filter { it !in OPEN_STOP }.joinToString(" ")
+    if (target.isEmpty() || target in BARE_SKIP) return null
+    return PhoneApp.values().firstOrNull { app -> app.aliases.any { it == target } }?.let { PhoneCommand.OpenApp(it) }
+  }
+
+  private val BARE_SKIP = setOf("alarma", "alarmas", "despertador", "telefono", "agenda")
+
+  private val CONTACT_WORDS = setOf("contacto", "contactos")
+  private val CONTACT_NOISE = setOf(
+    "busca", "buscame", "buscar", "buscalo", "buscala", "encuentra", "encuentrame", "dime", "dame", "muestrame",
+    "me", "el", "la", "los", "las", "un", "una", "a", "al", "de", "del", "en", "mi", "mis", "tu", "tus", "su", "sus",
+    "numero", "telefono", "celular", "contacto", "contactos", "agenda", "por", "favor", "que", "tiene", "tengo",
+    "cual", "es", "como", "se", "llama",
+  )
+
+  /**
+   * "búscame en los contactos a mamá", "busca a Juan en contactos", "el número de mamá en los contactos": el nombre
+   * que queda es el contacto, y se abre en el marcador igual que "llama a mamá". "abre contactos" ya es openApp.
+   */
+  private fun contacts(words: List<String>): PhoneCommand? {
+    if (words.none { it in CONTACT_WORDS }) return null
+    if (words.first() !in CONTACT_LOOKUP) return null
+    val who = words.filter { it !in CONTACT_NOISE }
+    if (who.isEmpty() || who.size > 4) return null
+    return PhoneCommand.Dial(who.joinToString(" "), null)
+  }
+
+  private val CONTACT_LOOKUP = setOf(
+    "busca", "buscame", "buscar", "buscalo", "buscala", "encuentra", "encuentrame", "dime", "dame", "muestrame", "pasame",
+  )
 
   private fun battery(words: List<String>): PhoneCommand? {
     if (words.none { it in BATTERY }) return null
