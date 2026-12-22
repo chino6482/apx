@@ -291,6 +291,12 @@ class FastCall(
     VoiceState.set(heard = said)
     everHeard = true
     idleSince = 0L
+    // "Cuelga", "cuelga la llamada", "apágate": corto ya, sin ir al modelo.
+    if (TalkWindow.isHangup(said)) {
+      Log.i(TAG, "fast hangup: ${JecWake.plain(said)}")
+      endWith("Listo, cuelgo.")
+      return
+    }
     // Se despidió ("gracias", "nada más"…): contesto y se apaga ya.
     if (TalkWindow.isFarewell(said)) {
       Log.i(TAG, "fast farewell: ${JecWake.plain(said)}")

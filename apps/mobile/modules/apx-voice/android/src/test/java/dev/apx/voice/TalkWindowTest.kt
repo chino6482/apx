@@ -24,4 +24,13 @@ class TalkWindowTest {
       assertFalse(said, TalkWindow.isFarewell(said))
     }
   }
+
+  @Test fun hangUpPhrases() {
+    for (said in listOf("cuelga", "cuelga la llamada", "cuélgate", "corta la llamada", "apágate", "termina la llamada")) {
+      assertTrue(said, TalkWindow.isHangup(said))
+    }
+    for (said in listOf("cómo cuelgo una llamada", "qué hora es", "cuéntame de la linterna")) {
+      assertFalse(said, TalkWindow.isHangup(said))
+    }
+  }
 }

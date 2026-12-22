@@ -23,4 +23,13 @@ object TalkWindow {
 
   /** "Gracias", "nada más", "adiós"…: una despedida corta que cierra la charla sin pasar por el modelo. */
   fun isFarewell(said: String): Boolean = JecWake.plain(said) in FAREWELLS
+
+  private val HANGUPS = setOf(
+    "cuelga", "cuelgate", "cuelga la llamada", "cuelga el telefono", "cuelga ya", "cuelga esto",
+    "corta", "corta la llamada", "cortala", "termina la llamada", "termina", "finaliza la llamada", "finaliza",
+    "apagate", "duerme", "me voy", "basta", "suficiente", "cierra la llamada",
+  )
+
+  /** "Cuelga", "cuelga la llamada", "apágate": Jose pide cortar; la llamada se cierra al instante. */
+  fun isHangup(said: String): Boolean = JecWake.plain(said) in HANGUPS
 }

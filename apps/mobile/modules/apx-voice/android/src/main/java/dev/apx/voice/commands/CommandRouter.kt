@@ -132,16 +132,16 @@ object CommandRouter {
   private val WAKE_CALLS = setOf("ok", "oka", "okey", "okay", "oye", "hola", "hey", "ey")
   private val FILLER = setOf("por", "favor", "gracias", "porfa", "ya", "ahora")
 
-  private val OPENERS = setOf("abre", "abrir", "abreme", "abrime", "lanza", "lanzar", "inicia", "iniciar", "entra")
+  private val OPENERS = setOf("abre", "abres", "abras", "abrir", "abreme", "abrime", "abrirme", "lanza", "lanzar", "inicia", "iniciar", "entra")
   private val OPEN_STOP = setOf("la", "el", "los", "las", "un", "una", "app", "aplicacion", "de", "del", "mi", "en", "a")
   private val LIGHT = setOf("linterna", "flash", "flashlight")
   private val LIGHT_NOISE = setOf("la", "el", "mi", "tu", "del", "de", "telefono", "celular", "movil", "por")
   private val LIGHT_ON = setOf(
-    "prende", "prender", "prendela", "prendelo", "enciende", "encender", "enciendela", "enciendelo",
-    "activa", "activar", "activela", "alumbra", "alumbrame", "ilumina", "iluminame", "on",
+    "prende", "prendas", "prendeme", "prendele", "prender", "prendela", "prendelo", "enciende", "enciendas", "encender",
+    "enciendela", "enciendelo", "activa", "activar", "activela", "alumbra", "alumbrame", "ilumina", "iluminame", "on",
   )
   private val LIGHT_OFF = setOf(
-    "apaga", "apagar", "apagala", "apagalo", "desactiva", "desactivar", "desactivela", "quita", "quitar",
+    "apaga", "apagues", "apagala", "apagalo", "apagar", "desactiva", "desactivar", "desactivela", "quita", "quitar",
     "quitala", "saca", "sacar", "off",
   )
   private val ALONE_LIGHT = setOf("alumbra", "alumbrame", "ilumina", "iluminame")
@@ -165,7 +165,7 @@ object CommandRouter {
     "minuto", "minutos", "hora", "horas", "hoy", "proxima", "siguiente", "punto", "am", "pm",
   )
 
-  private val DIAL_WORDS = setOf("llama", "llamar", "llamale", "llamalo", "marca", "marcar", "marque", "marcame", "disca", "discar")
+  private val DIAL_WORDS = setOf("llama", "llame", "llamen", "llames", "llamar", "llamale", "llamalo", "marca", "marcar", "marque", "marcame", "disca", "discar")
   private val DIAL_STOP = setOf("a", "al", "el", "la", "numero", "telefono", "celular", "movil", "de", "del", "senor", "senora")
   private val DIAL_BREAK = setOf("y", "que", "dile", "diles", "para", "porque", "cuando", "si")
   private val DIGIT_WORDS = mapOf(
@@ -232,11 +232,71 @@ object CommandRouter {
   /** Exactly one command, with no chaining: "abre WhatsApp", "prende la linterna". */
   private fun parseOne(words: List<String>, now: Calendar): PhoneCommand? {
     if (words.isEmpty()) return null
-    val s = words.joinToString(" ")
-    return flashlight(words) ?: openApp(words) ?: battery(words) ?: clock(words, s) ?: timer(words)
-      ?: alarm(words, now) ?: remind(words, now) ?: noteCmd(words) ?: screen(words) ?: dial(words) ?: where(s)
-      ?: notifications(s) ?: notifSummary(words) ?: volume(words) ?: ringer(s) ?: airplane(words) ?: chat(words)
-      ?: agenda(s) ?: files(words) ?: contacts(words) ?: bareApp(words)
+    val w = stripPolite(words)
+    val s = w.joinToString(" ")
+    return flashlight(w) ?: openApp(w) ?: battery(w) ?: clock(w, s) ?: timer(w)
+      ?: alarm(w, now) ?: remind(w, now) ?: noteCmd(w) ?: photo(w) ?: screen(w) ?: dial(w) ?: where(s)
+      ?: notifications(s) ?: notifSummary(w) ?: volume(w) ?: ringer(s) ?: airplane(w) ?: chat(w)
+      ?: agenda(s) ?: files(w) ?: contacts(w) ?: closeApp(w) ?: bareApp(w)
+  }
+
+  private val POLITE_LEAD = setOf("puedes", "puede", "podrias", "podria", "quiero", "necesito", "deseo", "ayudame")
+  private val ME_VERBS = setOf("abres", "abras", "abrir", "prendes", "prendas", "enciendes", "enciendas", "llamas", "buscas", "pones", "dices")
+  private val FAVOR_LEAD = listOf(
+    listOf("hazme", "el", "favor", "de"), listOf("hazme", "el", "favor"), listOf("haz", "el", "favor", "de"),
+    listOf("haz", "el", "favor"), listOf("por", "favor"),
+  )
+
+  /** "puedes encender la linterna" → "encender la linterna"; "me puedes abrir whatsapp" → "abrir whatsapp". */
+  private fun stripPolite(words: List<String>): List<String> {
+    var w = words
+    var changed = true
+    while (changed && w.isNotEmpty()) {
+      changed = false
+      val favor = FAVOR_LEAD.firstOrNull { f -> w.size > f.size && w.subList(0, f.size) == f }
+      when {
+        favor != null -> {
+          w = w.drop(favor.size)
+          changed = true
+        }
+        w.size >= 2 && w[0] == "me" && w[1] in POLITE_LEAD -> {
+          w = w.drop(2)
+          changed = true
+        }
+        w.size >= 2 && w[0] == "me" && w[1] in ME_VERBS -> {
+          w = w.drop(1)
+          changed = true
+        }
+        w.size >= 2 && w[0] in POLITE_LEAD && w[1] == "que" -> {
+          w = w.drop(2)
+          changed = true
+        }
+        w.size >= 2 && w[0] in POLITE_LEAD -> {
+          w = w.drop(1)
+          changed = true
+        }
+      }
+    }
+    return w
+  }
+
+  private val PHOTO = setOf(
+    "toma una foto", "toma foto", "saca una foto", "saca foto", "haz una foto", "hazme una foto", "toma la foto",
+    "saca la foto", "abre la camara para una foto", "toma una foto con la camara",
+  )
+
+  /** "toma una foto": abre la cámara; el disparador lo toca Jose (el teléfono no toca la cámara solo). */
+  private fun photo(words: List<String>): PhoneCommand? =
+    if (words.joinToString(" ") in PHOTO) PhoneCommand.OpenApp(PhoneApp.CAMERA) else null
+
+  private val CLOSE_VERBS = setOf("cierra", "cerrar", "cierrame", "cierra", "sal", "salir", "salte", "sali")
+
+  /** "cierra whatsapp", "cierra la app", "sal de esto": vuelve al inicio (botón Inicio), que no mata nada. */
+  private fun closeApp(words: List<String>): PhoneCommand? {
+    if (words.firstOrNull() !in CLOSE_VERBS) return null
+    val rest = words.drop(1).filter { it !in OPEN_STOP }.joinToString(" ")
+    if (rest.isEmpty() || rest in setOf("esto", "esta app", "la app", "app", "aplicacion", "lo")) return PhoneCommand.GoHome
+    return if (PhoneApp.values().any { app -> app.aliases.any { it == rest } }) PhoneCommand.GoHome else null
   }
 
   private val JOINERS = setOf("y", "luego", "despues", "enseguida", "tambien")
@@ -389,8 +449,18 @@ object CommandRouter {
    * que queda es el contacto, y se abre en el marcador igual que "llama a mamá". "abre contactos" ya es openApp.
    */
   private fun contacts(words: List<String>): PhoneCommand? {
-    if (words.none { it in CONTACT_WORDS }) return null
-    if (words.first() !in CONTACT_LOOKUP) return null
+    val hasWord = words.any { it in CONTACT_WORDS }
+    val hasNumber = words.any { it == "numero" || it == "telefono" || it == "celular" }
+    val pure = words.firstOrNull() in CONTACT_SEARCH
+    // Sin la palabra "contactos" solo vale si es una búsqueda ("busca a mamá") o si pide el número/contacto
+    // ("el número de mamá"); con "contactos" tiene que empezar por "busca…", "dime…", "dame…".
+    if (hasWord) {
+      if (words.firstOrNull() !in CONTACT_LOOKUP) return null
+    } else {
+      val ok = pure || (hasNumber && (words.firstOrNull() in CONTACT_LOOKUP || words.firstOrNull() in setOf("el", "cual")))
+      if (!ok) return null
+    }
+    if (words.any { it in NOT_CONTACT }) return null
     val who = words.filter { it !in CONTACT_NOISE }
     if (who.isEmpty() || who.size > 4) return null
     return PhoneCommand.Dial(who.joinToString(" "), null)
@@ -398,6 +468,11 @@ object CommandRouter {
 
   private val CONTACT_LOOKUP = setOf(
     "busca", "buscame", "buscar", "buscalo", "buscala", "encuentra", "encuentrame", "dime", "dame", "muestrame", "pasame",
+  )
+  private val CONTACT_SEARCH = setOf("busca", "buscame", "buscar", "buscalo", "buscala", "encuentra", "encuentrame", "ubicame", "ubica")
+  private val NOT_CONTACT = setOf(
+    "internet", "google", "web", "precio", "precios", "cliente", "clientes", "mensaje", "mensajes", "chat", "chats",
+    "conversacion", "grupo", "foto", "fotos", "imagen", "video", "musica", "cancion", "chiste", "noticia", "noticias",
   )
 
   private fun battery(words: List<String>): PhoneCommand? {
@@ -533,7 +608,12 @@ object CommandRouter {
     "ve para arriba", "sube la pagina",
   )
   private val GO_BACK = setOf("atras", "vuelve atras", "volve atras", "volver atras", "regresa", "boton atras", "ve atras", "vuelve", "volver")
-  private val GO_HOME = setOf("inicio", "ve a inicio", "ve al inicio", "vamos al inicio", "pantalla de inicio", "home", "ve a home", "vamos a inicio")
+  private val GO_HOME = setOf(
+    "inicio", "ve a inicio", "ve al inicio", "vamos al inicio", "pantalla de inicio", "home", "ve a home", "ve al home",
+    "vamos a inicio", "vamos al home", "vuelve al inicio", "vuelve al home", "volver al inicio", "volver al home",
+    "regresa al inicio", "regresa al home", "vuelve a la pantalla de inicio", "al inicio", "al home",
+    "ve a la pantalla de inicio", "pantalla principal", "sal al inicio", "salir al inicio",
+  )
   private val TAP_VERBS = setOf("toca", "tocar", "presiona", "presionar", "pulsa", "pulsar", "aprieta")
   private val TAP_STOP = setOf("en", "a", "al", "el", "la", "los", "las", "sobre", "ahi", "ese", "esa", "eso")
   private val TYPE_VERBS = setOf("escribe", "escribi", "tipea", "teclea", "escribime")

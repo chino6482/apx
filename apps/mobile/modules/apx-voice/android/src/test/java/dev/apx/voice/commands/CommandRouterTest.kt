@@ -293,4 +293,43 @@ class CommandRouterTest {
     assertEquals(PhoneCommand.OpenApp(PhoneApp.CONTACTS), parse("abre los contactos"))
     assertNull(parse("mis contactos tienen muchos números"))
   }
+
+  @Test fun politePhrasingsStillWork() {
+    assertEquals(PhoneCommand.Flashlight(true), parse("puedes encender la linterna"))
+    assertEquals(PhoneCommand.Flashlight(true), parse("me puedes prender la linterna"))
+    assertEquals(PhoneCommand.Flashlight(false), parse("puedes apagar la linterna por favor"))
+    assertEquals(PhoneCommand.OpenApp(PhoneApp.WHATSAPP), parse("me puedes abrir whatsapp"))
+    assertEquals(PhoneCommand.Dial("jesus", null), parse("puedes llamar a jesus"))
+    assertEquals(PhoneCommand.Dial("mama", null), parse("quiero que llames a mama"))
+  }
+
+  @Test fun dialAsHeardByGoogle() {
+    assertEquals(PhoneCommand.Dial("jesus", null), parse("llame a jesus"))
+    assertEquals(PhoneCommand.Dial("mama", null), parse("llama a mama"))
+  }
+
+  @Test fun contactNameWithoutTheWordContacts() {
+    assertEquals(PhoneCommand.Dial("mama", null), parse("busca a mama"))
+    assertEquals(PhoneCommand.Dial("mama", null), parse("buscame a mama"))
+    assertEquals(PhoneCommand.Dial("mama", null), parse("el numero de mama"))
+    assertEquals(
+      PhoneCommand.Chain(listOf(PhoneCommand.OpenApp(PhoneApp.CONTACTS), PhoneCommand.Dial("mama", null))),
+      parse("abre contactos y busca a mama"),
+    )
+    // Lo que no es un contacto sigue yendo al modelo.
+    assertNull(parse("busca el chat de jesus"))
+    assertNull(parse("dime un chiste"))
+  }
+
+  @Test fun closeAppGoesHome() {
+    assertEquals(PhoneCommand.GoHome, parse("cierra whatsapp"))
+    assertEquals(PhoneCommand.GoHome, parse("cierra la app"))
+    assertEquals(PhoneCommand.GoHome, parse("ve al home"))
+    assertEquals(PhoneCommand.GoHome, parse("vuelve al inicio"))
+  }
+
+  @Test fun takeAPhotoOpensTheCamera() {
+    assertEquals(PhoneCommand.OpenApp(PhoneApp.CAMERA), parse("toma una foto"))
+    assertEquals(PhoneCommand.OpenApp(PhoneApp.CAMERA), parse("saca una foto"))
+  }
 }

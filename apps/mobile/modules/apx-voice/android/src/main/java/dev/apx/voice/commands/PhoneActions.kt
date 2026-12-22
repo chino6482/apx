@@ -183,7 +183,8 @@ class PhoneActions(private val context: Context) {
     return try {
       // ACTION_DIAL only opens the dialer with the number typed: the owner taps call, the phone never calls by itself.
       context.startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-      Outcome(true, "Te abrí el marcador con el número $number. Toca llamar para marcar.")
+      val who = if (cmd.number == null) "Encontré a ${cmd.who}: " else "Te abrí el marcador con el número "
+      Outcome(true, "${who}$number. Toca llamar para marcar.")
     } catch (e: Exception) {
       Log.w(TAG, "dial: $e")
       Outcome(false, "No pude abrir el marcador.")
@@ -205,29 +206,35 @@ class PhoneActions(private val context: Context) {
   /** A contact's number by name ("llama a Juan"): the name as it is, else one that starts with it (READ_CONTACTS). */
   private fun findContactNumber(who: String): String? {
     if (context.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
-    val hits = mutableListOf<Pair<String, String>>()
+    // Se compara sin tildes ni mayúsculas ("mama" encuentra "Mamá"): LIKE de SQLite no perdona la tilde.
+    val want = dev.apx.voice.JecWake.plain(who)
+    if (want.isEmpty()) return null
+    var exact: String? = null
+    var starts: String? = null
+    var partial: String? = null
     try {
       val proj = arrayOf(
         ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER,
       )
       context.contentResolver.query(
-        ContactsContract.CommonDataKinds.Phone.CONTENT_URI, proj,
-        "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?", arrayOf("%$who%"),
+        ContactsContract.CommonDataKinds.Phone.CONTENT_URI, proj, null, null,
         "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC",
       )?.use { c ->
-        while (c.moveToNext() && hits.size < 10) {
-          val name = c.getString(0)?.trim().orEmpty()
+        while (c.moveToNext() && exact == null) {
+          val name = dev.apx.voice.JecWake.plain(c.getString(0).orEmpty())
           val num = c.getString(1)?.replace(" ", "")?.replace("-", "")?.trim().orEmpty()
-          if (name.isNotEmpty() && num.isNotEmpty()) hits.add(name to num)
+          if (name.isEmpty() || num.isEmpty()) continue
+          when {
+            name == want -> exact = num
+            starts == null && name.startsWith(want) -> starts = num
+            partial == null && want.length >= 3 && name.contains(want) -> partial = num
+          }
         }
       }
     } catch (e: Exception) {
       Log.w(TAG, "contacts: $e")
     }
-    val hit = hits.firstOrNull { it.first.equals(who, ignoreCase = true) }
-      ?: hits.firstOrNull { it.first.lowercase().startsWith(who.lowercase()) }
-      ?: hits.firstOrNull()
-    return hit?.second
+    return exact ?: starts ?: partial
   }
 
   private fun startTimer(seconds: Int): Outcome {
