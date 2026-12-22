@@ -215,4 +215,64 @@ class CommandRouterTest {
     assertEquals(PhoneCommand.SaveFile("pendientes", "llamar a juan"), parse("guarda el archivo pendientes con llamar a Juan"))
     assertNull(parse("crea un archivo con el texto hola"))
   }
+
+  @Test fun volumeAndRinger() {
+    assertEquals(PhoneCommand.Volume(1, null), parse("sube el volumen"))
+    assertEquals(PhoneCommand.Volume(1, null), parse("JecAgent, sube el volumen de la música"))
+    assertEquals(PhoneCommand.Volume(-1, null), parse("baja el volumen"))
+    assertEquals(PhoneCommand.Volume(-1, null), parse("bájale el volumen"))
+    assertEquals(PhoneCommand.Volume(0, 50), parse("volumen al 50"))
+    assertEquals(PhoneCommand.Volume(0, 30), parse("pon el volumen al 30 por ciento"))
+    assertEquals(PhoneCommand.Volume(0, 100), parse("volumen al máximo"))
+    assertEquals(PhoneCommand.Volume(0, 0), parse("volumen al mínimo"))
+    assertEquals(PhoneCommand.Volume(0, 50), parse("pon el volumen a la mitad"))
+    assertEquals(PhoneCommand.Ringer(0), parse("silencia el teléfono"))
+    assertEquals(PhoneCommand.Ringer(0), parse("modo silencio"))
+    assertEquals(PhoneCommand.Ringer(0), parse("pon el teléfono en silencio"))
+    assertEquals(PhoneCommand.Ringer(1), parse("modo vibrador"))
+    assertEquals(PhoneCommand.Ringer(2), parse("quita el silencio"))
+    assertNull(parse("sube el techo"))
+    assertNull(parse("el volumen de la música está alto"))
+  }
+
+  @Test fun airplaneMode() {
+    assertEquals(PhoneCommand.Airplane(true), parse("activa el modo avión"))
+    assertEquals(PhoneCommand.Airplane(true), parse("prende el modo avión"))
+    assertEquals(PhoneCommand.Airplane(false), parse("quita el modo avión"))
+    assertEquals(PhoneCommand.Airplane(false), parse("desactiva el modo avión"))
+    assertEquals(PhoneCommand.Airplane(null), parse("modo avión"))
+    assertEquals(PhoneCommand.Airplane(null), parse("cambia el modo avión"))
+    assertNull(parse("el avión de la foto"))
+  }
+
+  @Test fun notificationSummaries() {
+    assertEquals(PhoneCommand.NotifSummary(true, 5), parse("avísame de las notificaciones"))
+    assertEquals(PhoneCommand.NotifSummary(true, 5), parse("avísame de las notificaciones nuevas"))
+    assertEquals(PhoneCommand.NotifSummary(true, 15), parse("avísame de las notificaciones cada 15 minutos"))
+    assertEquals(PhoneCommand.NotifSummary(true, 30), parse("avísame cuando lleguen notificaciones cada media hora"))
+    assertEquals(PhoneCommand.NotifSummary(true, 60), parse("avísame de las notificaciones cada hora"))
+    assertEquals(PhoneCommand.NotifSummary(true, 5), parse("activa el resumen de notificaciones"))
+    assertEquals(PhoneCommand.NotifSummary(false, null), parse("apaga el aviso de notificaciones"))
+    assertEquals(PhoneCommand.NotifSummary(false, null), parse("no me avises de las notificaciones"))
+    assertNull(parse("pon una notificación"))
+  }
+
+  @Test fun readAndReplyInTheOpenChat() {
+    assertEquals(PhoneCommand.ReadChat, parse("lee el whatsapp"))
+    assertEquals(PhoneCommand.ReadChat, parse("léeme el chat"))
+    assertEquals(PhoneCommand.ReadChat, parse("¿qué dice el chat?"))
+    assertEquals(PhoneCommand.ReadChat, parse("léeme el último mensaje"))
+    assertEquals(PhoneCommand.ReplyChat("manana te pago"), parse("responde que mañana te pago"))
+    assertEquals(PhoneCommand.ReplyChat("ya voy"), parse("contesta ya voy"))
+    assertEquals(PhoneCommand.ReplyChat("listo ya voy"), parse("JecAgent, respóndele que listo, ya voy"))
+    assertNull(parse("responde"))
+    assertNull(parse("responde que"))
+    // Se encadena con otros comandos.
+    assertEquals(
+      PhoneCommand.Chain(listOf(PhoneCommand.OpenApp(PhoneApp.WHATSAPP), PhoneCommand.ReadChat)),
+      parse("abre WhatsApp y lee el chat"),
+    )
+    // El texto libre no se parte en el "y".
+    assertEquals(PhoneCommand.ReplyChat("si y manana paso"), parse("responde que sí y mañana paso"))
+  }
 }

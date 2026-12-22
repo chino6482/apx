@@ -16,6 +16,10 @@
   <!-- Para "llama a Juan" (buscar el contacto por nombre) y "que tengo hoy" (leer el calendario). -->
   <uses-permission android:name="android.permission.READ_CONTACTS" />
   <uses-permission android:name="android.permission.READ_CALENDAR" />
+  <!-- "silencia el teléfono" y "modo vibrador": el acceso a No molestar lo enciende el dueño en Ajustes. -->
+  <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+  <!-- "activa el modo avión": ajustes seguros, se concede una vez por computadora con adb. -->
+  <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
   <!-- Android 11+ solo deja ver las apps de esta lista al abrirlas por nombre. -->
   <queries>
     <package android:name="com.whatsapp" />

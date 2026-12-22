@@ -108,6 +108,18 @@ sealed class PhoneCommand {
   data class Agenda(val day: Int) : PhoneCommand()
   /** Two or three commands said in one sentence ("abre WhatsApp y prende la linterna"), run one after the other. */
   data class Chain(val parts: List<PhoneCommand>) : PhoneCommand()
+  /** "sube el volumen" (+1), "baja el volumen" (-1) o "volumen al 50" (direction 0, level 0..100). */
+  data class Volume(val direction: Int, val level: Int?) : PhoneCommand()
+  /** "silencia el teléfono" (0), "modo vibrador" (1), "quita el silencio" (2): like AudioManager's ringer modes. */
+  data class Ringer(val mode: Int) : PhoneCommand()
+  /** "activa el modo avión" (true), "quita el modo avión" (false), "modo avión" a secas (null: lo cambia). */
+  data class Airplane(val on: Boolean?) : PhoneCommand()
+  /** "avísame de las notificaciones cada 15 minutos" (on) o "apaga el aviso de notificaciones" (off). */
+  data class NotifSummary(val on: Boolean, val everyMin: Int?) : PhoneCommand()
+  /** "lee el WhatsApp": lo que se ve en la conversación abierta, sin tocar nada. */
+  object ReadChat : PhoneCommand()
+  /** "responde que mañana te pago": escribe el mensaje en el chat abierto y toca Enviar. */
+  data class ReplyChat(val text: String) : PhoneCommand()
 }
 
 /**
@@ -223,7 +235,8 @@ object CommandRouter {
     val s = words.joinToString(" ")
     return flashlight(words) ?: openApp(words) ?: battery(words) ?: clock(words, s) ?: timer(words)
       ?: alarm(words, now) ?: remind(words, now) ?: noteCmd(words) ?: screen(words) ?: dial(words) ?: where(s)
-      ?: notifications(s) ?: agenda(s) ?: files(words)
+      ?: notifications(s) ?: notifSummary(words) ?: volume(words) ?: ringer(s) ?: airplane(words) ?: chat(words)
+      ?: agenda(s) ?: files(words)
   }
 
   private val JOINERS = setOf("y", "luego", "despues", "enseguida", "tambien")
@@ -254,7 +267,7 @@ object CommandRouter {
 
   private fun freeText(c: PhoneCommand): Boolean = when (c) {
     is PhoneCommand.Tap, is PhoneCommand.TypeText, is PhoneCommand.AddNote, is PhoneCommand.Remind,
-    is PhoneCommand.SaveFile -> true
+    is PhoneCommand.SaveFile, is PhoneCommand.ReplyChat -> true
     else -> false
   }
 
@@ -305,6 +318,25 @@ object CommandRouter {
       else -> "Agenda de hoy"
     }
     is PhoneCommand.Chain -> c.parts.joinToString(" y ") { describe(it) }
+    is PhoneCommand.Volume -> when {
+      c.level != null -> "Volumen al ${c.level}%"
+      c.direction > 0 -> "Subir el volumen"
+      else -> "Bajar el volumen"
+    }
+    is PhoneCommand.Ringer -> when (c.mode) {
+      0 -> "Silenciar el teléfono"
+      1 -> "Modo vibrador"
+      else -> "Activar el sonido"
+    }
+    is PhoneCommand.Airplane -> when (c.on) {
+      true -> "Modo avión: activar"
+      false -> "Modo avión: desactivar"
+      null -> "Modo avión: cambiar"
+    }
+    is PhoneCommand.NotifSummary ->
+      if (c.on) "Aviso de notificaciones cada ${c.everyMin ?: 5} minutos" else "Apagar el aviso de notificaciones"
+    PhoneCommand.ReadChat -> "Leer el chat en pantalla"
+    is PhoneCommand.ReplyChat -> "Responder en el chat: ${c.text}"
   }
 
   private fun number(word: String): Int? = word.toIntOrNull() ?: NUMBER_WORDS[word]
@@ -706,6 +738,138 @@ object CommandRouter {
     in AGENDA_TOMORROW -> PhoneCommand.Agenda(1)
     in AGENDA_NEXT -> PhoneCommand.Agenda(-1)
     else -> null
+  }
+
+  // ---------------------------------------------------------------- volumen, sonido, modo avión
+
+  private val VOL_UP = setOf("sube", "subele", "subile", "subir", "subilo", "subeme", "aumenta", "aumentale", "aumentar", "alza", "alzale", "mas")
+  private val VOL_DOWN = setOf("baja", "bajale", "bajale", "bajar", "bajame", "disminuye", "disminuyele", "disminuir", "menos")
+  private val VOL_NOISE = setOf(
+    "el", "la", "los", "las", "un", "una", "de", "del", "al", "a", "en", "por", "ciento", "porciento",
+    "volumen", "vol", "sonido", "telefono", "celular", "musica", "multimedia", "poco", "poquito",
+    "pon", "ponme", "poner", "deja", "dejame", "coloca", "subele",
+  )
+  private val VOL_MAX = setOf("maximo", "maxima", "tope", "full")
+  private val VOL_MIN = setOf("minimo", "minima", "cero", "nada", "silencio")
+
+  private fun volume(words: List<String>): PhoneCommand? {
+    if ("volumen" !in words && "vol" !in words) return null
+    val allowed = VOL_NOISE + VOL_UP + VOL_DOWN + VOL_MAX + VOL_MIN + setOf("mitad")
+    if (words.any { it !in allowed && number(it) == null }) return null
+    val s = words.joinToString(" ")
+    val pct: Int? = when {
+      words.any { it in VOL_MAX } -> 100
+      words.any { it in VOL_MIN } -> 0
+      s.contains("mitad") -> 50
+      else -> {
+        val ai = words.indexOfFirst { it == "al" || it == "a" }
+        if (ai >= 0) words.getOrNull(ai + 1)?.takeIf { w -> w.all { it.isDigit() } }?.toIntOrNull()?.takeIf { it in 0..100 }
+        else null
+      }
+    }
+    if (pct != null) return PhoneCommand.Volume(0, pct)
+    if (words.any { it in VOL_UP }) return PhoneCommand.Volume(1, null)
+    if (words.any { it in VOL_DOWN }) return PhoneCommand.Volume(-1, null)
+    return null
+  }
+
+  private val RINGER_SILENT = setOf(
+    "silencio", "modo silencio", "modo silencioso", "pon el telefono en silencio", "pon el celular en silencio",
+    "silencia el telefono", "silencia el celular", "pon el telefono en modo silencio", "activa el modo silencio",
+    "ponme el telefono en silencio", "silencio total",
+  )
+  private val RINGER_VIBRATE = setOf(
+    "modo vibrador", "vibrador", "modo vibrar", "pon el telefono en vibrador", "pon el celular en vibrador",
+    "activa el modo vibrador", "pon el telefono en modo vibrador",
+  )
+  private val RINGER_NORMAL = setOf(
+    "modo sonido", "sonido normal", "modo normal", "quita el silencio", "quitame el silencio", "quitar el silencio",
+    "quita el modo silencio", "desactiva el silencio", "quita el modo vibrador", "activa el sonido",
+    "pon el telefono con sonido", "pon el celular con sonido",
+  )
+
+  private fun ringer(s: String): PhoneCommand? = when (s) {
+    in RINGER_SILENT -> PhoneCommand.Ringer(0)
+    in RINGER_VIBRATE -> PhoneCommand.Ringer(1)
+    in RINGER_NORMAL -> PhoneCommand.Ringer(2)
+    else -> null
+  }
+
+  private val AIR_ON = setOf("activa", "activar", "activalo", "prende", "prender", "prendelo", "enciende", "encender", "pon", "ponme", "poner")
+  private val AIR_OFF = setOf("quita", "quitar", "quitalo", "desactiva", "desactivar", "apaga", "apagar", "apagalo", "saca", "sacar")
+  private val AIR_TOGGLE = setOf("cambia", "cambiar", "cambiale", "alterna", "alternar")
+  private val AIR_NOISE = setOf("el", "modo", "avion", "de", "del", "en", "tu", "mi")
+
+  private fun airplane(words: List<String>): PhoneCommand? {
+    if ("avion" !in words) return null
+    val verbs = AIR_ON + AIR_OFF + AIR_TOGGLE + AIR_NOISE
+    if (words.any { it !in verbs }) return null
+    return when {
+      words.any { it in AIR_OFF } -> PhoneCommand.Airplane(false)
+      words.any { it in AIR_ON } -> PhoneCommand.Airplane(true)
+      words.any { it in AIR_TOGGLE } -> PhoneCommand.Airplane(null)
+      words.size <= 2 -> PhoneCommand.Airplane(null)
+      else -> null
+    }
+  }
+
+  // ---------------------------------------------------------------- aviso de notificaciones nuevas
+
+  private val NOTIF_OFF = setOf("apaga", "apagar", "quita", "quitar", "desactiva", "desactivar", "para", "parar", "elimina", "suspende", "corta")
+  private val NOTIF_ON = setOf("avisame", "avisa", "avisar", "resumen", "resumeme", "resume", "dime", "activa", "activar", "prende", "prendeme", "aviso", "avisos")
+
+  private fun notifSummary(words: List<String>): PhoneCommand? {
+    if (words.none { it.startsWith("notificacion") }) return null
+    val s = words.joinToString(" ")
+    if (words.any { it in NOTIF_OFF } || s.startsWith("no me avis") || s.startsWith("no me avise")) {
+      return PhoneCommand.NotifSummary(false, null)
+    }
+    if (words.any { it in NOTIF_ON } || words.any { it == "cada" }) {
+      return PhoneCommand.NotifSummary(true, everyMinutes(words) ?: 5)
+    }
+    return null
+  }
+
+  /** "cada 15 minutos", "cada media hora", "cada hora", "cada rato". */
+  private fun everyMinutes(words: List<String>): Int? {
+    val ci = words.indexOf("cada")
+    if (ci < 0) return null
+    val q = words.getOrNull(ci + 1) ?: return null
+    val unit = words.getOrNull(ci + 2).orEmpty()
+    return when {
+      q == "media" && unit.startsWith("hora") -> 30
+      (q == "un" || q == "una" || q == "1") && unit.startsWith("hora") -> 60
+      unit.startsWith("hora") -> number(q)?.takeIf { it in 1..24 }?.let { it * 60 }
+      unit.startsWith("minuto") -> number(q)?.takeIf { it in 1..600 }
+      q.startsWith("hora") -> 60
+      q.startsWith("minuto") -> 1
+      q == "rato" -> 5
+      else -> null
+    }
+  }
+
+  // ---------------------------------------------------------------- el chat abierto (WhatsApp, Telegram)
+
+  private val CHAT_READ = setOf(
+    "lee el whatsapp", "leeme el whatsapp", "lee el chat", "leeme el chat", "lee este chat", "leeme este chat",
+    "lee la conversacion", "leeme la conversacion", "lee esta conversacion", "leeme esta conversacion",
+    "que dice el chat", "que dice el whatsapp", "que dice la conversacion", "que me escribio", "que me escribieron",
+    "lee los mensajes de la pantalla", "leeme los mensajes de la pantalla", "lee el mensaje", "leeme el mensaje",
+    "lee el ultimo mensaje", "leeme el ultimo mensaje", "que dice el ultimo mensaje", "que me dijo", "que me dijeron",
+  )
+  private val REPLY_VERBS = setOf("responde", "respondeme", "respondele", "contesta", "contestale", "contestame", "contestar", "responder")
+  private val REPLY_STOP = setOf("que", "le", "lo", "con", "a", "el")
+
+  private fun chat(words: List<String>): PhoneCommand? {
+    val s = words.joinToString(" ")
+    if (s in CHAT_READ) return PhoneCommand.ReadChat
+    if (words[0] in REPLY_VERBS) {
+      var rest = words.drop(1)
+      while (rest.isNotEmpty() && rest[0] in REPLY_STOP) rest = rest.drop(1)
+      val text = rest.joinToString(" ").trim()
+      if (text.isNotEmpty() && rest.size <= 60) return PhoneCommand.ReplyChat(text)
+    }
+    return null
   }
 
   private fun files(words: List<String>): PhoneCommand? {

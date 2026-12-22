@@ -139,6 +139,24 @@ export function CommandsPage({ back }: { back: () => void }) {
                 }}
               />
             ) : null}
+            <Text style={type.meta}>{t("commandsSummary")}</Text>
+            <Text style={s.examples}>
+              {status?.summary ? t("commandsSummaryOn", { n: status.summaryEvery }) : t("commandsSummaryOff")}
+            </Text>
+            <Text style={type.meta}>{t("commandsSound")}</Text>
+            <Text style={s.examples}>
+              {status?.dnd ? t("commandsSoundOn") : t("commandsSoundOff")}
+            </Text>
+            {status && !status.dnd ? (
+              <Button
+                label={t("commandsSoundEnable")}
+                icon="Bell"
+                style={{ alignSelf: "stretch" }}
+                onPress={() => {
+                  commandsNative.openDndAccessSettings().catch(() => undefined);
+                }}
+              />
+            ) : null}
             <Text style={type.meta}>{t("commandsPerms")}</Text>
             <Text style={s.examples}>
               {status && status.contacts && status.calendar ? t("commandsPermsOn") : t("commandsPermsOff")}

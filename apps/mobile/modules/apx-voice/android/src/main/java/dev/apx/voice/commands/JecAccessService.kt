@@ -8,6 +8,8 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
@@ -75,6 +77,47 @@ class JecAccessService : AccessibilityService() {
     collect(root, out, 0)
     val text = out.joinToString(" · ")
     return if (text.length > max) text.substring(0, max) + "…" else text
+  }
+
+  // ---------------------------------------------------------------- leer y responder en el chat abierto
+
+  /**
+   * Lo que se lee en la conversación abierta (WhatsApp, WhatsApp Business, Telegram), sin la barra ni los botones.
+   * Null cuando la pantalla no es un chat. Solo mira: no toca nada.
+   */
+  fun chatText(): String? {
+    val root = rootInActiveWindow ?: return null
+    val pk = root.packageName?.toString().orEmpty()
+    if (pk !in CHAT_PACKAGES) return null
+    val out = ArrayList<String>()
+    val time = Regex("^\\d{1,2}:\\d{2}(\\s?(a\\.?\\s?m\\.?|p\\.?\\s?m\\.?))?$")
+    for (n in allNodes()) {
+      if (!n.isVisibleToUser || n.packageName?.toString() != pk) continue
+      val t = n.text?.toString()?.trim().orEmpty()
+      if (t.isEmpty() || t.length > 300) continue
+      if (n.isEditable || n.className?.toString()?.contains("EditText") == true) continue // la caja de escribir
+      if (t.lowercase() in CHAT_CHROME) continue
+      if (time.matches(t)) continue
+      if (out.lastOrNull() == t) continue
+      out.add(t)
+    }
+    return out.takeLast(12).joinToString(" · ")
+  }
+
+  /**
+   * "Responde que mañana te pago": escribe el texto en la caja del chat abierto y, cuando aparece, toca Enviar.
+   * Llama a done(typed, sent) en el hilo principal.
+   */
+  fun replyInChat(text: String, done: (Boolean, Boolean) -> Unit) {
+    val typed = typeText(text)
+    if (!typed) {
+      done(false, false)
+      return
+    }
+    Handler(Looper.getMainLooper()).postDelayed({
+      val sent = tap("enviar") || tap("send")
+      done(true, sent)
+    }, 700)
   }
 
   // ---------------------------------------------------------------- tocar, escribir, desplazar
@@ -164,6 +207,15 @@ class JecAccessService : AccessibilityService() {
 
   companion object {
     private const val TAG = "jec-commands"
+
+    /** Las apps de chat donde "lee el whatsapp" y "responde que…" funcionan. */
+    val CHAT_PACKAGES = setOf("com.whatsapp", "com.whatsapp.w4b", "org.telegram.messenger")
+
+    /** Textos que son la barra o los botones de la app de chat, no mensajes. */
+    private val CHAT_CHROME = setOf(
+      "chats", "llamadas", "novedades", "comunidades", "tu", "escribe un mensaje", "mensaje", "adjuntar",
+      "emoji", "camara", "buscar", "mas opciones", "volver", "hoy", "ayer", "en linea", "escribiendo",
+    )
 
     @Volatile
     var instance: JecAccessService? = null

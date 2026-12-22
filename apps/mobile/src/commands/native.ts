@@ -50,6 +50,14 @@ export type AgentStatus = {
   contacts: boolean;
   /** The phone lets JecAgent read the calendar ("¿qué tengo hoy?"). */
   calendar: boolean;
+  /** JecAgent has Do Not Disturb access: it can silence or vibrate the phone. */
+  dnd: boolean;
+  /** JecAgent can toggle airplane mode (secure settings granted once by computer). */
+  airplane: boolean;
+  /** The spoken summary of new notifications is on ("avísame de las notificaciones"). */
+  summary: boolean;
+  /** Every how many minutes that summary is said. */
+  summaryEvery: number;
 };
 
 type RawConfig = Omit<CommandsConfig, "available">;
@@ -62,6 +70,7 @@ type NativeModule = {
   openAccessibilitySettings(): Promise<void>;
   openExactAlarmSettings(): Promise<void>;
   openNotificationAccessSettings(): Promise<void>;
+  openDndAccessSettings(): Promise<void>;
   openAppSettings(): Promise<void>;
   pickFolder(): Promise<{ ok: boolean; folder: string }>;
 };
@@ -77,6 +86,10 @@ const NO_STATUS: AgentStatus = {
   notificationAccess: false,
   contacts: false,
   calendar: false,
+  dnd: false,
+  airplane: false,
+  summary: false,
+  summaryEvery: 5,
 };
 
 const OFF: CommandsConfig = {
@@ -122,6 +135,7 @@ export const commandsNative = {
   openExactAlarmSettings: (): Promise<void> => mod?.openExactAlarmSettings() ?? Promise.resolve(),
   openNotificationAccessSettings: (): Promise<void> =>
     mod?.openNotificationAccessSettings() ?? Promise.resolve(),
+  openDndAccessSettings: (): Promise<void> => mod?.openDndAccessSettings() ?? Promise.resolve(),
   openAppSettings: (): Promise<void> => mod?.openAppSettings() ?? Promise.resolve(),
   async pickFolder(): Promise<{ ok: boolean; folder: string }> {
     if (!mod) return { ok: false, folder: "" };

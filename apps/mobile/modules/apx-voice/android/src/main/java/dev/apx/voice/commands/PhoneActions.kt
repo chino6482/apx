@@ -8,9 +8,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.app.NotificationManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.location.Geocoder
+import android.media.AudioManager
+import android.os.Build
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -45,7 +48,7 @@ class PhoneActions(private val context: Context) {
       is PhoneCommand.Chain -> runChain(command.parts, 0, mutableListOf(), true, done)
       // La pantalla se lee y se toca en el hilo principal, como pide Android.
       is PhoneCommand.ReadScreen, is PhoneCommand.Tap, is PhoneCommand.TypeText, is PhoneCommand.ScrollScreen,
-      PhoneCommand.GoBack, PhoneCommand.GoHome -> Handler(Looper.getMainLooper()).post {
+      PhoneCommand.GoBack, PhoneCommand.GoHome, PhoneCommand.ReadChat -> Handler(Looper.getMainLooper()).post {
         val out = try {
           access(command)
         } catch (e: Exception) {
@@ -54,6 +57,8 @@ class PhoneActions(private val context: Context) {
         }
         done(out)
       }
+      // Responder en el chat: escribe, espera un momento a que el botón Enviar aparezca y lo toca.
+      is PhoneCommand.ReplyChat -> Handler(Looper.getMainLooper()).post { replyInChat(command.text, done) }
       else -> done(runNow(command))
     }
   }
@@ -77,6 +82,12 @@ class PhoneActions(private val context: Context) {
     PhoneCommand.ReadNotifications -> readNotifications()
     is PhoneCommand.Agenda -> agenda(command.day)
     is PhoneCommand.Chain -> Outcome(false, "Los comandos encadenados van de a uno.")
+    is PhoneCommand.Volume -> volume(command)
+    is PhoneCommand.Ringer -> ringer(command.mode)
+    is PhoneCommand.Airplane -> airplane(command.on)
+    is PhoneCommand.NotifSummary -> notifSummary(command)
+    PhoneCommand.ReadChat -> access(command)
+    is PhoneCommand.ReplyChat -> Outcome(false, "Para responder necesito la pantalla del chat abierta.")
     is PhoneCommand.ReadScreen, is PhoneCommand.Tap, is PhoneCommand.TypeText, is PhoneCommand.ScrollScreen,
     PhoneCommand.GoBack, PhoneCommand.GoHome -> access(command)
   }
@@ -415,6 +426,7 @@ class PhoneActions(private val context: Context) {
       PhoneCommand.GoHome ->
         if (svc.global(AccessibilityService.GLOBAL_ACTION_HOME)) Outcome(true, "Fui al inicio.")
         else Outcome(false, "No pude ir al inicio.")
+      PhoneCommand.ReadChat -> readChat()
       else -> Outcome(false, "Eso no es de la pantalla.")
     }
   }
@@ -548,6 +560,145 @@ class PhoneActions(private val context: Context) {
       day == 1 -> Outcome(true, "Mañana tienes $count: " + events.joinToString("; "))
       day == -1 -> Outcome(true, "Tu próximo evento es " + events[0])
       else -> Outcome(true, "Hoy te quedan $count: " + events.joinToString("; "))
+    }
+  }
+
+  // ---------------------------------------------------------------- volumen, sonido y modo avión
+
+  private fun volume(c: PhoneCommand.Volume): Outcome {
+    val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    val stream = AudioManager.STREAM_MUSIC
+    val max = am.getStreamMaxVolume(stream)
+    val cur = am.getStreamVolume(stream)
+    if (max <= 0) return Outcome(false, "No pude leer el volumen.")
+    val step = Math.max(1, max / 5)
+    val target = when {
+      c.level != null -> max * c.level.coerceIn(0, 100) / 100
+      c.direction > 0 -> (cur + step).coerceAtMost(max)
+      else -> (cur - step).coerceAtLeast(0)
+    }
+    return try {
+      am.setStreamVolume(stream, target, 0)
+      val pct = target * 100 / max
+      Outcome(true, if (target == 0) "Silencié el sonido." else "Volumen al $pct%.")
+    } catch (e: Exception) {
+      Log.w(TAG, "volume: $e")
+      Outcome(false, "No pude cambiar el volumen.")
+    }
+  }
+
+  private fun ringer(mode: Int): Outcome {
+    val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    // Silenciar o vibrar pide el acceso a "No molestar" del teléfono; el volumen no.
+    if (mode != AudioManager.RINGER_MODE_NORMAL && Build.VERSION.SDK_INT >= 23) {
+      val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      if (!nm.isNotificationPolicyAccessGranted) {
+        return Outcome(
+          false,
+          "Para silenciar o poner vibrador necesito acceso a No molestar. Tócalo en Comandos del teléfono, o en Ajustes, Sonido y vibración, No molestar, Acceso.",
+        )
+      }
+    }
+    return try {
+      am.ringerMode = mode
+      Outcome(
+        true,
+        when (mode) {
+          AudioManager.RINGER_MODE_SILENT -> "Teléfono en silencio."
+          AudioManager.RINGER_MODE_VIBRATE -> "Teléfono en vibrador."
+          else -> "Sonido del teléfono activado."
+        },
+      )
+    } catch (e: SecurityException) {
+      Log.w(TAG, "ringer: $e")
+      Outcome(false, "El teléfono no me dejó cambiar el modo de sonido.")
+    } catch (e: Exception) {
+      Log.w(TAG, "ringer: $e")
+      Outcome(false, "No pude cambiar el modo de sonido.")
+    }
+  }
+
+  private fun airplane(on: Boolean?): Outcome {
+    // Escribir el ajuste del modo avión pide el permiso de ajustes seguros (se da una vez por computadora con adb).
+    val granted = context.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == PackageManager.PERMISSION_GRANTED
+    if (!granted) {
+      return Outcome(
+        false,
+        "No tengo permiso para cambiar el modo avión. Se me da una vez por computadora; o ábrelo en Ajustes, Conexiones, Modo avión.",
+      )
+    }
+    return try {
+      val current = Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1
+      val target = on ?: !current
+      Settings.Global.putInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, if (target) 1 else 0)
+      try {
+        context.sendBroadcast(Intent(Intent.ACTION_AIRPLANE_MODE_CHANGED).putExtra("state", target))
+      } catch (e: Exception) {
+        Log.d(TAG, "airplane broadcast: $e")
+      }
+      Outcome(true, if (target) "Modo avión activado." else "Modo avión desactivado.")
+    } catch (e: Exception) {
+      Log.w(TAG, "airplane: $e")
+      Outcome(false, "No pude cambiar el modo avión.")
+    }
+  }
+
+  // ---------------------------------------------------------------- aviso de notificaciones nuevas
+
+  private fun notifSummary(c: PhoneCommand.NotifSummary): Outcome {
+    val store = NotifSummaryStore(context)
+    if (!c.on) {
+      store.enabled = false
+      store.clear()
+      return Outcome(true, "Listo. Ya no te aviso de las notificaciones.")
+    }
+    if (!JecNotifsService.connected() && !JecNotifsService.enabledInSettings(context)) {
+      return Outcome(false, "No tengo acceso a las notificaciones. Ve a Ajustes, Acceso a notificaciones, y activa JecAgent.")
+    }
+    val every = (c.everyMin ?: 5).coerceIn(1, 240)
+    store.enabled = true
+    store.everyMin = every
+    val whenText = when {
+      every < 60 -> if (every == 1) "cada minuto" else "cada $every minutos"
+      every % 60 == 0 -> {
+        val h = every / 60
+        if (h == 1) "cada hora" else "cada $h horas"
+      }
+      else -> "cada $every minutos"
+    }
+    return Outcome(true, "Listo. Te aviso de las notificaciones nuevas $whenText.")
+  }
+
+  // ---------------------------------------------------------------- el chat abierto (WhatsApp, Telegram)
+
+  private fun readChat(): Outcome {
+    val svc = JecAccessService.instance ?: return noAccessibility()
+    if (svc.chatText() == null) {
+      return Outcome(false, "No veo un chat abierto. Abre la conversación en WhatsApp y pídemelo otra vez.")
+    }
+    val text = svc.chatText().orEmpty()
+    if (text.isBlank()) return Outcome(false, "No pude leer mensajes en este chat.")
+    return Outcome(true, "En el chat dice: $text")
+  }
+
+  private fun replyInChat(text: String, done: (Outcome) -> Unit) {
+    val svc = JecAccessService.instance
+    if (svc == null) {
+      done(noAccessibility())
+      return
+    }
+    if (svc.chatText() == null) {
+      done(Outcome(false, "No veo un chat abierto. Abre la conversación en WhatsApp y repítemelo."))
+      return
+    }
+    svc.replyInChat(text) { typed, sent ->
+      done(
+        when {
+          !typed -> Outcome(false, "No encontré dónde escribir en el chat.")
+          sent -> Outcome(true, "Respondí en el chat: $text")
+          else -> Outcome(false, "Escribí el mensaje pero no encontré el botón Enviar. Está en la caja, revísalo.")
+        },
+      )
     }
   }
 

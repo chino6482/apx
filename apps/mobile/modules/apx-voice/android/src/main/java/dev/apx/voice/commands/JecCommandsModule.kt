@@ -51,7 +51,18 @@ class JecCommandsModule : Module() {
         "notificationAccess" to JecNotifsService.enabledInSettings(context),
         "contacts" to granted(android.Manifest.permission.READ_CONTACTS),
         "calendar" to granted(android.Manifest.permission.READ_CALENDAR),
+        "dnd" to dndGranted(),
+        "airplane" to granted(android.Manifest.permission.WRITE_SECURE_SETTINGS),
+        "summary" to NotifSummaryStore(context).enabled,
+        "summaryEvery" to NotifSummaryStore(context).everyMin,
       )
+    }
+
+    /** Ajustes > No molestar > Acceso: ahí se permite silenciar y poner el teléfono en vibrador. */
+    AsyncFunction("openDndAccessSettings") {
+      if (Build.VERSION.SDK_INT >= 23) {
+        context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      }
     }
 
     /** Ajustes > Acceso a notificaciones: ahí se enciende JecAgent para leer las notificaciones cuando se lo pida. */
@@ -125,6 +136,14 @@ class JecCommandsModule : Module() {
 
   private fun granted(permission: String): Boolean =
     context.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+  /** Whether the owner gave JecAgent access to Do Not Disturb (to silence or vibrate the phone). */
+  private fun dndGranted(): Boolean = try {
+    if (Build.VERSION.SDK_INT < 23) true
+    else (context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager).isNotificationPolicyAccessGranted
+  } catch (e: Exception) {
+    false
+  }
 
   companion object {
     private const val FOLDER_REQUEST = 7421
