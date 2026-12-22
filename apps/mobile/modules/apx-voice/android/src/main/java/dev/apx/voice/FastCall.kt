@@ -2,6 +2,8 @@ package dev.apx.voice
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -138,8 +140,21 @@ class FastCall(
   private fun listen() {
     if (ended) return
     if (idleSince == 0L) idleSince = SystemClock.uptimeMillis()
-    // Con el modelo offline listo se oye sin internet; si no, el reconocedor de Android (como antes).
-    if (LocalStt.ready()) listenOffline() else listenGoogle()
+    // 1. Con internet, el oído de Google: entiende el español mucho mejor que el modelo chico offline.
+    // 2. Sin internet (o si Google falla a mitad), el oído offline de Vosk. Si el modelo aún no está, Google igual.
+    if (online() && SpeechRecognizer.isRecognitionAvailable(context)) listenGoogle()
+    else if (LocalStt.ready()) listenOffline()
+    else listenGoogle()
+  }
+
+  /** ¿Hay internet de verdad (red validada) para oír con Google? */
+  private fun online(): Boolean = try {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+    caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+      caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+  } catch (_: Exception) {
+    false
   }
 
   /** El oído offline: una frase por el modelo español de Vosk, con la PC apagada también. */
@@ -183,13 +198,23 @@ class FastCall(
 
       override fun onResults(results: Bundle?) {
         val said = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
-        Log.i(TAG, "fast heard: \"${JecWake.plain(said)}\"")
+        Log.i(TAG, "fast heard (google): \"${JecWake.plain(said)}\"")
         if (said.isEmpty()) silence() else answer(said)
       }
 
       override fun onError(error: Int) {
         if (ended) return
         Log.i(TAG, "fast recognition error: $error")
+        val red = error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+          error == SpeechRecognizer.ERROR_SERVER || error == SpeechRecognizer.ERROR_CLIENT ||
+          error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_AUDIO
+        if (red && LocalStt.ready()) {
+          // Se cayó la red o Google no respondió: este mismo turno se oye con el modelo offline.
+          Log.i(TAG, "fast: Google falló ($error), sigo con el oído offline")
+          dropRecognizer()
+          listenOffline()
+          return
+        }
         notHeard(error)
       }
 
@@ -201,6 +226,11 @@ class FastCall(
       Log.w(TAG, "fast startListening: $e")
       finish("engine")
     }
+  }
+
+  private fun dropRecognizer() {
+    recognizer?.let { r -> runCatching { r.cancel(); r.destroy() } }
+    recognizer = null
   }
 
   private fun recognizerIntent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)

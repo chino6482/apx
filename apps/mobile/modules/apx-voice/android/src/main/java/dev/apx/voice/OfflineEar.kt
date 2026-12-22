@@ -67,6 +67,9 @@ class OfflineEar(private val context: Context) {
       var silenceMs = 0
       var heard = false
       var waited = 0
+      var total = 0
+      var from = -1
+      var to = 0
       while (!stopped) {
         val n = r.read(buf, 0, chunk)
         if (n <= 0) continue
@@ -86,6 +89,8 @@ class OfflineEar(private val context: Context) {
         val ms = n * 1000 / RATE
         if (loud) {
           heard = true
+          if (from < 0) from = max(0, total - 2 * chunk)
+          to = total + n
           speechMs += ms
           silenceMs = 0
         } else if (heard) {
@@ -97,10 +102,14 @@ class OfflineEar(private val context: Context) {
         if (heard && silenceMs >= SILENCE_MS) break
         if (speechMs >= MAX_MS) break
         if (!heard && waited >= NO_SPEECH_MS) break
+        total += n
       }
       if (heard) {
-        // Recorta lo que sobra de la espera: solo lo hablado y su colita.
-        text = LocalStt.text(LocalStt.shortsOfPcm(all.toByteArray(), 0))
+        // Solo lo hablado (con su colita): fuera la espera delante y el silencio de después.
+        val pcm = LocalStt.shortsOfPcm(all.toByteArray(), 0)
+        val a = min(max(from, 0), pcm.size)
+        val b = min(to + RATE * 3 / 10, pcm.size)
+        text = LocalStt.text(boost(if (b > a) pcm.copyOfRange(a, b) else pcm))
       }
     } catch (e: Exception) {
       Log.w(TAG, "offline ear: $e")
@@ -111,6 +120,24 @@ class OfflineEar(private val context: Context) {
     }
     val result = text
     main.post { if (!stopped) done(result) }
+  }
+
+  /** Si la voz llegó bajita, la sube a un nivel cómodo para el modelo (sin pasarse de 6 veces). */
+  private fun boost(pcm: ShortArray): ShortArray {
+    var peak = 0
+    for (v in pcm) {
+      val a = if (v < 0) -v.toInt() else v.toInt()
+      if (a > peak) peak = a
+    }
+    if (peak == 0) return pcm
+    val g = min(6.0, 24000.0 / peak)
+    if (g <= 1.05) return pcm
+    val out = ShortArray(pcm.size)
+    for (i in pcm.indices) {
+      val v = (pcm[i] * g).toInt()
+      out[i] = v.coerceIn(-32768, 32767).toShort()
+    }
+    return out
   }
 
   companion object {
