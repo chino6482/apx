@@ -40,6 +40,10 @@ class FastCall(
   private var tts: TextToSpeech? = null
   private var afterSpeech: (() -> Unit)? = null
   private var speaking = false
+  /** Desde cuándo espera a Jose sin oírlo; en 0 se toma al empezar a escuchar tras una respuesta. */
+  private var idleSince = 0L
+  private var everHeard = false
+  private var nudged = false
 
   private val audible = object : Runnable {
     override fun run() {
@@ -133,6 +137,7 @@ class FastCall(
 
   private fun listen() {
     if (ended) return
+    if (idleSince == 0L) idleSince = SystemClock.uptimeMillis()
     // Con el modelo offline listo se oye sin internet; si no, el reconocedor de Android (como antes).
     if (LocalStt.ready()) listenOffline() else listenGoogle()
   }
@@ -146,7 +151,7 @@ class FastCall(
       ear = null
       if (ended) return@listen
       Log.i(TAG, "fast heard (offline): \"${JecWake.plain(text)}\"")
-      if (text.isBlank()) notHeard(SpeechRecognizer.ERROR_NO_MATCH) else answer(text)
+      if (text.isBlank()) silence() else answer(text)
     }
   }
 
@@ -179,7 +184,7 @@ class FastCall(
       override fun onResults(results: Bundle?) {
         val said = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
         Log.i(TAG, "fast heard: \"${JecWake.plain(said)}\"")
-        if (said.isEmpty()) notHeard(SpeechRecognizer.ERROR_NO_MATCH) else answer(said)
+        if (said.isEmpty()) silence() else answer(said)
       }
 
       override fun onError(error: Int) {
@@ -211,13 +216,42 @@ class FastCall(
 
   private fun notHeard(error: Int) {
     if (ended) return
-    val line = when (error) {
+    when (error) {
       SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER ->
-        "No pude escucharte, revisa la conexión."
-      SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "No tengo permiso para el micrófono."
-      else -> "No te escuché."
+        endWith("No pude escucharte, revisa la conexión.")
+      SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> endWith("No tengo permiso para el micrófono.")
+      // Silencio o no se entendió: la charla sigue abierta hasta que se cumpla el rato.
+      else -> silence()
     }
-    say(line, record = false)
+  }
+
+  /** Nadie habló en este turno: la primera vez se lo digo, y sigue esperando hasta que venza el rato de charla. */
+  private fun silence() {
+    if (ended) return
+    if (!everHeard && !nudged) {
+      nudged = true
+      Log.i(TAG, "fast silence: nothing heard")
+      speakThen(NOT_HEARD) { main.postDelayed({ if (!ended) continueOrFinish() }, 200) }
+      return
+    }
+    continueOrFinish()
+  }
+
+  /**
+   * Después de contestar, la llamada sigue prendida y vuelve a escuchar. Si pasa el rato de charla sin oír la voz
+   * de Jose, se despide y se apaga sola.
+   */
+  private fun continueOrFinish() {
+    if (ended) return
+    if (idleSince == 0L) idleSince = SystemClock.uptimeMillis()
+    val idle = SystemClock.uptimeMillis() - idleSince
+    if (TalkWindow.shouldContinue(idle)) {
+      Log.i(TAG, "fast still on: ${idle / 1000}s callado, sigo escuchando")
+      listen()
+    } else {
+      Log.i(TAG, "fast window over: ${idle / 1000}s sin voz")
+      endWith(BYE, reason = "idle")
+    }
   }
 
   // ---------------------------------------------------------------- qué hacer con lo que dijo
@@ -225,10 +259,18 @@ class FastCall(
   private fun answer(said: String) {
     if (ended) return
     VoiceState.set(heard = said)
-    // 1. Un comando del teléfono: lo hace CommandRouter y CommandReplies lo dice y lo avisa.
+    everHeard = true
+    idleSince = 0L
+    // Se despidió ("gracias", "nada más"…): contesto y se apaga ya.
+    if (TalkWindow.isFarewell(said)) {
+      Log.i(TAG, "fast farewell: ${JecWake.plain(said)}")
+      endWith(BYE)
+      return
+    }
+    // 1. Un comando del teléfono: lo hace CommandRouter y CommandReplies lo dice y lo avisa. Después sigue escuchando.
     if (LocalVoice.handle(context, said)) {
       Log.i(TAG, "fast command: ${JecWake.plain(said)}")
-      main.postDelayed({ finish("command") }, 2600)
+      main.postDelayed({ if (!ended) continueOrFinish() }, TalkWindow.COMMAND_WAIT_MS)
       return
     }
     val history = LocalChatStore.forModel(context)
@@ -236,7 +278,7 @@ class FastCall(
     // 2. Lo demás: el modelo de la app, directo por HTTPS, con la memoria del superagente.
     if (!store.hasKey()) {
       LocalChatStore.add(context, "jec", NO_KEY)
-      finishAfter(NO_KEY)
+      endWith(NO_KEY)
       return
     }
     VoiceState.set(phase = "thinking")
@@ -253,14 +295,17 @@ class FastCall(
     }
   }
 
-  private fun finishAfter(text: String) {
-    speakThen(text) { main.postDelayed({ finish("ok") }, 250) }
+  /** Dice una frase y cierra la llamada (error, despedida por silencio). */
+  private fun endWith(text: String, reason: String = "ok") {
+    if (ended) return
+    speakThen(text) { main.postDelayed({ finish(reason) }, 200) }
   }
 
-  /** Dice una frase y cierra la llamada. `record` guarda la frase en el chat del teléfono. */
+  /** Dice una frase y sigue escuchando: la charla queda abierta hasta que pase el rato sin voz. `record` la guarda en el chat. */
   private fun say(text: String, record: Boolean = true) {
+    if (ended) return
     if (record) LocalChatStore.add(context, "jec", text)
-    finishAfter(text)
+    speakThen(text) { main.postDelayed({ if (!ended) continueOrFinish() }, 200) }
   }
 
   // ---------------------------------------------------------------- fin
@@ -292,6 +337,8 @@ class FastCall(
     private const val UTTERANCE = "jec-fast"
     private const val GREETING = "¿Dime?"
     private const val NO_KEY = "No tengo clave del modelo guardada."
+    private const val NOT_HEARD = "No te escuché."
+    private const val BYE = "Cualquier cosa me llamas."
 
     /** La llamada rápida corre con el modelo offline listo o con el reconocimiento de voz del teléfono. */
     fun canRun(context: Context): Boolean = try {
