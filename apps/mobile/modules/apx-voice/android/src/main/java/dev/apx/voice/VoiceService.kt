@@ -17,6 +17,7 @@ import android.os.PowerManager
 import android.provider.Settings as AndroidSettings
 import android.util.Base64
 import android.util.Log
+import dev.apx.voice.commands.CommandReplies
 import dev.apx.voice.commands.LocalVoice
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -82,12 +83,14 @@ class VoiceService : Service() {
   /** Listening for its name when it should, between calls; nothing to do and the service goes. */
   private fun settle() {
     if (!starts.valid(starts.ticket())) return
-    if (!settings.paired()) {
+    // Una llamada por el núcleo necesita la PC; el despertar y la llamada rápida no.
+    if (!settings.paired() && call != null) {
       starts.cancel()
       call?.hangUp()
     }
     if (call != null || fast != null || pending?.let { starts.valid(it) } == true) return
-    if (settings.wake && settings.paired()) {
+    // El despertar es del teléfono: escucha aunque la PC esté apagada o la app no esté emparejada.
+    if (settings.wake) {
       listen()
       notify(notification(false))
     } else {
@@ -110,59 +113,62 @@ class VoiceService : Service() {
     lock?.acquire(12 * 60 * 60 * 1000L)
     wake = WakeListener { clip, ms -> check(clip, ms) }.also { it.start() }
     VoiceState.set(phase = "wake")
+    // El oído offline (Vosk) se carga una vez; mientras tanto los clips se descartan sin romper nada.
+    LocalStt.ensure(this)
+    // La voz offline (Piper) también se deja cargando: para cuando llegue la primera frase ya está lista.
+    OfflineVoice.ensure(this)
     main.removeCallbacks(warm)
     main.post(warm)
   }
 
-  /** The computer's ears unload after a while unused: a short quiet clip now and then keeps the name heard at once. */
+  /**
+   * Lo que se hace de vez en cuando mientras escucha, sin tocar el micrófono: si la PC está, baja la memoria del
+   * superagente y entrega lo que quedó en la cola (mensajes para Pino y notas) cuando estuvo apagada.
+   */
   private val warm: Runnable = object : Runnable {
     override fun run() {
       if (wake?.running() != true) return
       val ticket = starts.ticket(wake = true)
-      val quiet = WakeListener.wav(ByteArray(WakeListener.RATE)) // half a second of silence
       work.execute {
-        if (!starts.valid(ticket) || !settings.wake || !settings.paired()) return@execute
-        val core = Core(settings.url, settings.token)
+        if (!starts.valid(ticket) || !settings.wake) return@execute
+        val core = JecLocal.coreOf(this@VoiceService) ?: return@execute
+        try { MemorySync.refresh(this@VoiceService, core) } catch (_: Exception) {}
         try {
-          core.call("voice.wake",
-            JSONObject().put("data", Base64.encodeToString(quiet, Base64.NO_WRAP)).put("mime", "audio/wav"), timeoutS = 30)
+          val sent = Outbox.flush(this@VoiceService, core)
+          if (sent > 0 && fast == null && call == null) {
+            CommandReplies.notify(this@VoiceService, "Listo, le pasé a Pino lo que dejaste anotado.")
+          }
         } catch (_: Exception) {}
-        // Keep the cached greeting in the owner's voice and language.
-        if (starts.valid(ticket) && settings.wake && settings.paired()) Greeting.refresh(this@VoiceService, core)
       }
-      main.postDelayed(this, 7 * 60 * 1000L)
+      main.postDelayed(this, 2 * 60 * 1000L)
     }
   }
 
-  /** Asks the core whether a short clip was the voice's name; one at a time, not more than one every 1.2 s. */
+  /**
+   * ¿El clip que se oyó fue su nombre? Se decide en el teléfono con el modelo offline (Vosk): la PC ya no está en el
+   * medio, así que "Jec" despierta con la computadora apagada y sin internet, en menos de un segundo.
+   */
   private fun check(clip: ByteArray, ms: Int) {
     val now = System.currentTimeMillis()
-    if (checking || now - lastCheck < 1200 || call != null || fast != null || !settings.wake || !settings.paired()) return
-    val ticket = starts.ticket(wake = true)
+    if (checking || now - lastCheck < 700 || call != null || fast != null || !settings.wake) return
     checking = true
     lastCheck = now
     work.execute {
       try {
-        if (!starts.valid(ticket) || !settings.wake || !settings.paired()) return@execute
-        val core = Core(settings.url, settings.token)
-        val r = core.call("voice.wake",
-          JSONObject().put("data", Base64.encodeToString(clip, Base64.NO_WRAP)).put("mime", "audio/wav"), timeoutS = 30)
-        // The phone's own rule for its name (JecWake): "JecAgent" alone wakes even when the core's generic match
-        // (a call word before the name) says no, and a clip naming "Che Pino" does not wake even if the core says yes.
-        val text = r.optString("text")
-        val coreSays = r.optBoolean("awake")
+        val model = LocalStt.model
+        if (model == null) {
+          if (!LocalStt.loading) LocalStt.ensure(this@VoiceService)
+          return@execute
+        }
+        val text = LocalStt.textOfWav(clip)
         val jec = JecWake.matches(text)
-        val awake = jec != null || (coreSays && !JecWake.denied(text))
-        Log.d(TAG, "wake check ${ms}ms: core=$coreSays jec=${jec ?: "-"} denied=${JecWake.denied(text)} text=\"$text\" -> $awake")
-        if (awake) {
-          // La llamada rápida no necesita el saludo grabado de la PC: saluda el teléfono y resuelve todo ahí.
-          val quick = FastCall.canRun(this)
-          val prepared = if (quick) null else Greeting.current(this, core)
+        val denied = JecWake.denied(text)
+        Log.d(TAG, "wake local ${ms}ms: text=\"$text\" jec=${jec ?: "-"} denied=$denied")
+        if (jec != null && !denied) {
+          val quick = FastCall.canRun(this@VoiceService)
           main.post {
-            starts.run(ticket) {
-              if (!settings.wake || !settings.paired()) return@run
-              if (quick) startFast() else startCall("quick", null, null, false, greet = true, prepared = prepared)
-            }
+            if (!settings.wake) return@post
+            if (quick) startFast() else startCall("quick", null, null, false, greet = true, prepared = null)
           }
         }
       } catch (e: Exception) {
@@ -179,7 +185,7 @@ class VoiceService : Service() {
    */
   private fun startFast() {
     if (call != null || fast != null) return settle()
-    if (!settings.paired() || !settings.wake) return settle()
+    if (!settings.wake) return settle()
     starts.cancel()
     val ticket = starts.ticket(wake = true)
     pending = ticket
@@ -192,7 +198,7 @@ class VoiceService : Service() {
     main.postDelayed({
       starts.run(ticket) {
         pending = null
-        if (!settings.paired() || !settings.wake) return@run
+        if (!settings.wake) return@run
         var started: FastCall? = null
         val fc = FastCall(this, settings) { reason ->
           main.post {

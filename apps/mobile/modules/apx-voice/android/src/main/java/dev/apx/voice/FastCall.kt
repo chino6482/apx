@@ -13,17 +13,18 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import dev.apx.voice.commands.LocalVoice
-import org.json.JSONObject
 import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
- * La llamada rápida del teléfono: al decir "Jec" el teléfono saluda con su propia voz, escucha la orden con el
- * reconocimiento de voz de Android y la resuelve ahí mismo, sin ir y volver de la PC:
+ * La llamada rápida del teléfono: al decir "Jec" el teléfono saluda con su propia voz, escucha la orden (con el oído
+ * offline de Vosk, o el reconocimiento de Android si el modelo no está) y la resuelve ahí mismo, sin ir y volver de
+ * la PC:
  *  - un comando del teléfono (linterna, batería, hora, alarma, llamar…) lo hace CommandRouter;
- *  - lo demás lo contesta el modelo guardado en la app (DeepSeek o Gemini) en una frase;
- *  - si la orden es para Pino (la computadora), la app se la manda a su chat de Home y lo confirma.
- * La PC (el core) solo se usa para ese envío: la llamada ya no espera a whisper ni al motor de voz de la PC.
+ *  - lo demás lo contesta el modelo guardado en la app (DeepSeek o Gemini) con la memoria del superagente;
+ *  - si la orden es para Pino, se le manda a su chat de Home (o queda en la cola si la PC está apagada);
+ *  - si Jose pide recordar algo, la nota sube a la memoria compartida (o queda en la cola).
+ * La PC ya no está en el medio: si no está, la llamada funciona igual y lo pendiente sale después.
  */
 class FastCall(
   private val context: Context,
@@ -35,6 +36,7 @@ class FastCall(
   private val store = VoiceModelStore(context)
   @Volatile private var ended = false
   private var recognizer: SpeechRecognizer? = null
+  private var ear: OfflineEar? = null
   private var tts: TextToSpeech? = null
   private var afterSpeech: (() -> Unit)? = null
   private var speaking = false
@@ -49,6 +51,10 @@ class FastCall(
 
   fun start() {
     VoiceState.set(phase = "connecting", heard = "", mode = "quick", clearProblem = true)
+    // De paso, la memoria del superagente se refresca si la PC está; si no, se usa la última copia guardada.
+    work.execute { runCatching { MemorySync.refresh(context) } }
+    // Y la voz offline se va cargando si el servicio todavía no la había pedido.
+    OfflineVoice.ensure(context)
     speakThen(GREETING) { listen() }
   }
 
@@ -61,6 +67,13 @@ class FastCall(
     if (ended) return
     afterSpeech = next
     VoiceState.set(phase = "speaking")
+    // 1. La voz offline de la app (Piper, dentro del teléfono): habla sin internet y con la PC apagada.
+    if (OfflineVoice.ready() && OfflineVoice.speak(text) { speechDone() }) {
+      speaking = true
+      main.post(audible)
+      return
+    }
+    // 2. Si no está lista todavía, la voz del sistema (TextToSpeech).
     val engine = tts
     if (engine != null) {
       engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, UTTERANCE)
@@ -116,10 +129,28 @@ class FastCall(
     }
   }
 
-  // ---------------------------------------------------------------- oído del teléfono (SpeechRecognizer)
+  // ---------------------------------------------------------------- oído del teléfono
 
   private fun listen() {
     if (ended) return
+    // Con el modelo offline listo se oye sin internet; si no, el reconocedor de Android (como antes).
+    if (LocalStt.ready()) listenOffline() else listenGoogle()
+  }
+
+  /** El oído offline: una frase por el modelo español de Vosk, con la PC apagada también. */
+  private fun listenOffline() {
+    VoiceState.set(phase = "listening", heard = "")
+    val e = OfflineEar(context)
+    ear = e
+    e.listen { text ->
+      ear = null
+      if (ended) return@listen
+      Log.i(TAG, "fast heard (offline): \"${JecWake.plain(text)}\"")
+      if (text.isBlank()) notHeard(SpeechRecognizer.ERROR_NO_MATCH) else answer(text)
+    }
+  }
+
+  private fun listenGoogle() {
     if (!SpeechRecognizer.isRecognitionAvailable(context)) {
       Log.w(TAG, "fast: no recognition service")
       finish("engine")
@@ -186,7 +217,7 @@ class FastCall(
       SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "No tengo permiso para el micrófono."
       else -> "No te escuché."
     }
-    say(line)
+    say(line, record = false)
   }
 
   // ---------------------------------------------------------------- qué hacer con lo que dijo
@@ -200,55 +231,38 @@ class FastCall(
       main.postDelayed({ finish("command") }, 2600)
       return
     }
-    // 2. Lo demás: el modelo de la app, directo por HTTPS.
+    val history = LocalChatStore.forModel(context)
+    LocalChatStore.add(context, "user", said)
+    // 2. Lo demás: el modelo de la app, directo por HTTPS, con la memoria del superagente.
     if (!store.hasKey()) {
-      say("No tengo clave del modelo guardada.")
+      LocalChatStore.add(context, "jec", NO_KEY)
+      finishAfter(NO_KEY)
       return
     }
     VoiceState.set(phase = "thinking")
+    val memory = MemorySync.digest(context)
     work.execute {
-      val reply = VoiceBrain.ask(store, said)
-      main.post { respond(reply) }
+      val reply = VoiceBrain.ask(store, said, history, memory)
+      main.post { if (!ended) respond(reply) }
     }
   }
 
   private fun respond(reply: VoiceBrain.Reply) {
     if (ended) return
-    if (!reply.ok || reply.text.isBlank()) {
-      Log.w(TAG, "fast model: ${reply.error}")
-      say("No pude pensarlo ahora.")
-      return
-    }
-    if (reply.text.startsWith(VoiceBrain.TO_PINO)) {
-      val message = reply.text.removePrefix(VoiceBrain.TO_PINO).trim()
-      if (message.isEmpty()) {
-        say("No entendí qué quieres que le diga a Pino.")
-        return
-      }
-      VoiceState.set(phase = "thinking", heard = message)
-      work.execute {
-        val ok = tellPino(message)
-        main.post { say(if (ok) "Listo, se lo paso a Pino." else "No pude mandarle el mensaje a Pino.") }
-      }
-    } else {
-      say(reply.text)
-    }
+    val out = JecLocal.deliver(context, reply)
+    val line = out["reply"] as? String ?: ""
+    LocalChatStore.add(context, "jec", line)
+    say(line, record = false)
   }
 
-  /** Le deja el mensaje a Pino en su chat de Home: es el único paso que usa la PC. */
-  private fun tellPino(message: String): Boolean = try {
-    val core = Core(settings.url, settings.token)
-    core.call("threads.send",
-      JSONObject().put("thread", HOME_THREAD).put("text", "🎤 $message").put("mode", "send"), effect = true, timeoutS = 25)
-    Log.i(TAG, "fast: sent to Pino")
-    true
-  } catch (e: Exception) {
-    Log.w(TAG, "fast: Pino send failed: ${e.message}")
-    false
-  }
-
-  private fun say(text: String) {
+  private fun finishAfter(text: String) {
     speakThen(text) { main.postDelayed({ finish("ok") }, 250) }
+  }
+
+  /** Dice una frase y cierra la llamada. `record` guarda la frase en el chat del teléfono. */
+  private fun say(text: String, record: Boolean = true) {
+    if (record) LocalChatStore.add(context, "jec", text)
+    finishAfter(text)
   }
 
   // ---------------------------------------------------------------- fin
@@ -258,6 +272,9 @@ class FastCall(
     ended = true
     speaking = false
     afterSpeech = null
+    OfflineVoice.stop()
+    ear?.cancel()
+    ear = null
     recognizer?.let { r -> runCatching { r.cancel(); r.destroy() } }
     recognizer = null
     val e = tts
@@ -276,11 +293,11 @@ class FastCall(
     private const val TAG = VoiceService.TAG
     private const val UTTERANCE = "jec-fast"
     private const val GREETING = "¿Dime?"
-    private const val HOME_THREAD = "home"
+    private const val NO_KEY = "No tengo clave del modelo guardada."
 
-    /** La llamada rápida corre cuando hay clave de modelo guardada y el teléfono trae reconocimiento de voz. */
+    /** La llamada rápida corre con el modelo offline listo o con el reconocimiento de voz del teléfono. */
     fun canRun(context: Context): Boolean = try {
-      VoiceModelStore(context).hasKey() && SpeechRecognizer.isRecognitionAvailable(context)
+      LocalStt.ready() || SpeechRecognizer.isRecognitionAvailable(context)
     } catch (_: Exception) {
       false
     }

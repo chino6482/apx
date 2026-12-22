@@ -14,6 +14,7 @@ import { DiskWarning } from "./DiskWarning";
 const DISCORD = "https://discord.gg/vxdZuT5WuE";
 
 export type MoreId =
+  | "jecchat"
   | "responder"
   | "commands"
   | "routines"
@@ -28,6 +29,7 @@ export type MoreId =
   | "about";
 
 const ROWS: Array<{ id: MoreId; label: Key; icon: IconName; tone: Tone }> = [
+  { id: "jecchat", label: "moreJecChat", icon: "Mic", tone: "brand" },
   { id: "responder", label: "moreResponder", icon: "MessageSquare", tone: "brand" },
   { id: "commands", label: "moreCommands", icon: "Smartphone", tone: "brand" },
   { id: "routines", label: "routines", icon: "RefreshCw", tone: "info" },

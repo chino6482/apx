@@ -1,6 +1,10 @@
 {
   "platforms": ["android"],
   "android": {
-    "modules": ["dev.apx.voice.ApxVoiceModule", "dev.apx.voice.commands.JecCommandsModule"]
+    "modules": [
+      "dev.apx.voice.ApxVoiceModule",
+      "dev.apx.voice.commands.JecCommandsModule",
+      "dev.apx.voice.JecChatModule"
+    ]
   }
 }

@@ -29,39 +29,51 @@ class VoiceModelStore(context: Context) {
 }
 
 /**
- * La llamada rápida piensa aquí: una sola pregunta al modelo (sin herramientas, respuesta corta) para contestar en voz
- * alta o para decidir que la orden es para Pino, el asistente de la computadora. El modelo contesta `PINO: <mensaje>`
- * cuando la orden es para él.
+ * La llamada rápida y el chat del teléfono piensan aquí: una sola pregunta al modelo (sin herramientas, respuesta
+ * corta) con el resumen de la memoria del superagente y las últimas vueltas de la conversación. El modelo contesta
+ * `PINO: <mensaje>` cuando la orden es para la computadora y `MEMORIA: <nota>` cuando Jose pide recordar algo.
  */
 object VoiceBrain {
   const val TAG = "apx-voice"
   const val TO_PINO = "PINO:"
-  private const val TIMEOUT_MS = 15_000
-  private const val MAX_TOKENS = 160
+  const val TO_MEMORY = "MEMORIA:"
+  private const val TIMEOUT_MS = 20_000
+  private const val MAX_TOKENS = 240
   private const val TEMPERATURE = 0.3
   private const val DEEPSEEK_URL = "https://api.deepseek.com/chat/completions"
   private const val GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
-  /** Lo que el modelo respondió: ok con texto (una frase para decir, o "PINO: …"), o el error corto. */
+  /** Lo que el modelo respondió: ok con texto (una frase para decir, o "PINO: …" / "MEMORIA: …"), o el error corto. */
   data class Reply(val ok: Boolean, val text: String = "", val error: String = "")
 
-  fun system(now: Date = Date()): String {
+  fun system(now: Date = Date(), memory: String = ""): String {
     val stamp = SimpleDateFormat("EEEE d 'de' MMMM 'de' yyyy, HH:mm", Locale.forLanguageTag("es-VE")).format(now)
+    val notes = if (memory.isBlank()) "No tengo notas cargadas ahora." else memory
     return """
       Eres JecAgent, la asistente de voz de Jose en su teléfono. Hoy es $stamp (hora de Venezuela).
       Lo que escribas se escucha en voz alta: español venezolano, cercano, una o dos frases cortas (máximo 30 palabras), sin listas, sin emojis, sin asteriscos ni formato.
-      Si Jose te pide decirle, preguntarle, avisarle o encargarle algo a Pino (su asistente principal en la computadora), o pide algo que solo la computadora puede hacer (archivos, correo, WhatsApp, buscar en internet, tareas, recordatorios), no lo intentes tú: contesta exactamente
+      La memoria de Pino (tu superagente en la computadora) es esta, úsala como tuya:
+      $notes
+      Si Jose te pide decirle, preguntarle, avisarle o encargarle algo a Pino, o pide algo que solo la computadora puede hacer (archivos, correo, WhatsApp, buscar en internet, tareas), no lo intentes tú: contesta exactamente
       PINO: <el mensaje corto para Pino, en primera persona, como lo diría Jose>
+      Si Jose te pide recordar o anotar algo para el futuro ("recuerda que…", "apunta que…", "no te olvides que…"), contesta exactamente
+      MEMORIA: <la nota corta, como tarjeta de memoria: "El dueño prefiere …">
       Si es un saludo, una charla, o una pregunta simple que sabes con seguridad, contéstala tú directo.
       No inventes datos (precios, fechas, nombres, datos de clientes): si no estás seguro, mándalo a Pino con PINO:.
     """.trimIndent()
   }
 
   /** Bloqueante: se llama desde un hilo de trabajo. */
-  fun ask(store: VoiceModelStore, said: String): Reply {
+  fun ask(
+    store: VoiceModelStore,
+    said: String,
+    history: List<Pair<String, String>> = emptyList(),
+    memory: String = "",
+  ): Reply {
     if (store.apiKey.isEmpty()) return Reply(false, error = "sin clave")
+    val system = system(memory = memory)
     return try {
-      if (store.isGemini) gemini(store, said) else deepseek(store, said)
+      if (store.isGemini) gemini(store, said, history, system) else deepseek(store, said, history, system)
     } catch (e: IOException) {
       Log.w(TAG, "fast model unreachable: ${e.javaClass.simpleName}")
       Reply(false, error = "sin conexión")
@@ -71,12 +83,13 @@ object VoiceBrain {
     }
   }
 
-  private fun deepseek(store: VoiceModelStore, said: String): Reply {
+  private fun deepseek(store: VoiceModelStore, said: String, history: List<Pair<String, String>>, system: String): Reply {
+    val messages = JSONArray().put(JSONObject().put("role", "system").put("content", system))
+    for ((role, text) in history) messages.put(JSONObject().put("role", role).put("content", text))
+    messages.put(JSONObject().put("role", "user").put("content", said))
     val body = JSONObject()
       .put("model", store.model)
-      .put("messages", JSONArray()
-        .put(JSONObject().put("role", "system").put("content", system()))
-        .put(JSONObject().put("role", "user").put("content", said)))
+      .put("messages", messages)
       .put("temperature", TEMPERATURE)
       .put("max_tokens", MAX_TOKENS)
       .put("stream", false)
@@ -87,11 +100,17 @@ object VoiceBrain {
     return clean(content)
   }
 
-  private fun gemini(store: VoiceModelStore, said: String): Reply {
+  private fun gemini(store: VoiceModelStore, said: String, history: List<Pair<String, String>>, system: String): Reply {
+    val contents = JSONArray()
+    for ((role, text) in history) {
+      contents.put(JSONObject().put("role", if (role == "assistant") "model" else "user")
+        .put("parts", JSONArray().put(JSONObject().put("text", text))))
+    }
+    contents.put(JSONObject().put("role", "user")
+      .put("parts", JSONArray().put(JSONObject().put("text", said))))
     val body = JSONObject()
-      .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system()))))
-      .put("contents", JSONArray().put(JSONObject().put("role", "user")
-        .put("parts", JSONArray().put(JSONObject().put("text", said)))))
+      .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
+      .put("contents", contents)
       .put("generationConfig", JSONObject().put("temperature", TEMPERATURE).put("maxOutputTokens", MAX_TOKENS))
     val url = "$GEMINI_URL/${store.model}:generateContent?key=${store.apiKey}"
     val answer = post(url, body, emptyMap())
@@ -104,14 +123,16 @@ object VoiceBrain {
     return clean(text)
   }
 
-  /** Quita lo que el modelo envuelva (comillas, saltos) y deja la marca de Pino si la puso. */
+  /** Quita lo que el modelo envuelva (comillas, saltos) y deja la marca de Pino o de memoria si la puso. */
   private fun clean(raw: String): Reply {
     var text = raw.trim()
     if (text.isEmpty()) return Reply(false, error = "respuesta vacía")
     // Un modelo a veces escribe "**PINO:** …": se deja solo la marca.
     text = text.replace(Regex("\\*+"), "")
-    val at = text.indexOf(TO_PINO)
-    if (at in 0..2) text = TO_PINO + " " + text.substring(at + TO_PINO.length).trim()
+    val atPino = text.indexOf(TO_PINO)
+    val atMem = text.indexOf(TO_MEMORY)
+    if (atPino in 0..2) text = TO_PINO + " " + text.substring(atPino + TO_PINO.length).trim()
+    else if (atMem in 0..2) text = TO_MEMORY + " " + text.substring(atMem + TO_MEMORY.length).trim()
     if (text.length >= 2) {
       val first = text.first()
       val last = text.last()

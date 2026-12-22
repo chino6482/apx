@@ -17,6 +17,13 @@ android {
 dependencies {
   // The same OkHttp React Native already ships: the call's socket.
   implementation 'com.squareup.okhttp3:okhttp:4.9.2'
+  // Vosk: el oido offline del telefono. El modelo espanol (model-es, 40 MB) va en assets y se copia a la app la
+  // primera vez; con el se despierta con "Jec" y se escuchan las ordenes sin PC y sin internet.
+  implementation 'com.alphacephei:vosk-android:0.3.75'
+  implementation 'net.java.dev.jna:jna:5.18.1@aar'
+  // Sherpa-ONNX (solo arm64-v8a, recortado del AAR oficial 1.13.8): la voz offline del telefono. El modelo espanol
+  // Piper es_MX-claude (~35 MB con su diccionario espeak-ng) va en assets/tts-es y se copia a la app la primera vez.
+  implementation files('libs/sherpa-onnx-1.13.8-arm64.aar')
   // Exercise the Android-free cancellation gate without an emulator.
   testImplementation 'junit:junit:4.13.2'
 }

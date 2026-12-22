@@ -9,10 +9,11 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.util.Log
+import dev.apx.voice.OfflineVoice
 import dev.apx.voice.R
 import java.util.Locale
 
-/** How a phone command answers: said aloud (the phone's own voice) and left as a notice in the shade. */
+/** How a phone command answers: said aloud (the offline voice of the app, or the phone's own) and left as a notice in the shade. */
 object CommandReplies {
   private const val CHANNEL = "jec-commands"
   private const val ID = 7443
@@ -41,6 +42,10 @@ object CommandReplies {
       val main = Handler(Looper.getMainLooper())
       // A moment after the call ends, so its audio line is back to normal before the phone's own voice speaks.
       main.postDelayed({
+        // 1. La voz offline de la app (Piper, dentro del teléfono): sin internet y con la PC apagada.
+        if (OfflineVoice.ready() && OfflineVoice.speak(reply)) return@postDelayed
+        // 2. Si todavía no está lista, la voz del sistema (y de paso se pide cargar la offline para la próxima).
+        OfflineVoice.ensure(context)
         var tts: TextToSpeech? = null
         tts = TextToSpeech(context.applicationContext) { status ->
           val engine = tts
