@@ -47,7 +47,22 @@ class JecCommandsModule : Module() {
         "reminders" to RemindersStore(context).all().size,
         "folder" to FilesStore(context).folderName,
         "exactAlarms" to Reminders.canExact(context),
+        "notifications" to JecNotifsService.connected(),
+        "notificationAccess" to JecNotifsService.enabledInSettings(context),
+        "contacts" to granted(android.Manifest.permission.READ_CONTACTS),
+        "calendar" to granted(android.Manifest.permission.READ_CALENDAR),
       )
+    }
+
+    /** Ajustes > Acceso a notificaciones: ahí se enciende JecAgent para leer las notificaciones cuando se lo pida. */
+    AsyncFunction("openNotificationAccessSettings") {
+      context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** La ficha de JecAgent en Ajustes: ahí están los permisos de Contactos y Calendario. */
+    AsyncFunction("openAppSettings") {
+      val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + context.packageName))
+      context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     AsyncFunction("openAccessibilitySettings") {
@@ -107,6 +122,9 @@ class JecCommandsModule : Module() {
       promise.resolve(mapOf("ok" to true, "folder" to FilesStore(context).folderName))
     }
   }
+
+  private fun granted(permission: String): Boolean =
+    context.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
   companion object {
     private const val FOLDER_REQUEST = 7421

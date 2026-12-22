@@ -87,7 +87,6 @@ class CommandRouterTest {
   @Test fun sentencesThatAreNotACommandGoToTheAgent() {
     for (said in listOf(
       "abre WhatsApp y dime los mensajes de Juan",
-      "prende la linterna y dime la hora",
       "activa el wifi",
       "qué hora es en Japón",
       "abre la nevera",
@@ -103,6 +102,66 @@ class CommandRouterTest {
     assertTrue(CommandRouter.describe(parse("prende la linterna")!!).contains("Linterna"))
     assertTrue(CommandRouter.describe(parse("abre WhatsApp")!!).contains("WhatsApp"))
     assertEquals("Alarma a las 7:00", CommandRouter.describe(parse("alarma a las 7")!!))
+    assertEquals("Abrir WhatsApp y Linterna: encender", CommandRouter.describe(parse("abre WhatsApp y prende la linterna")!!))
+    assertEquals("Temporizador: 5 minutos", CommandRouter.describe(parse("temporizador de 5 minutos")!!))
+    assertEquals("Agenda de hoy", CommandRouter.describe(parse("qué tengo hoy")!!))
+  }
+
+  @Test fun twoOrThreeCommandsInOneSentence() {
+    assertEquals(
+      PhoneCommand.Chain(listOf(PhoneCommand.OpenApp(PhoneApp.WHATSAPP), PhoneCommand.Flashlight(true))),
+      parse("abre WhatsApp y prende la linterna"),
+    )
+    assertEquals(
+      PhoneCommand.Chain(listOf(PhoneCommand.Tap("enviar"), PhoneCommand.GoBack)),
+      parse("toca Enviar y vuelve atrás"),
+    )
+    assertEquals(
+      PhoneCommand.Chain(listOf(PhoneCommand.Flashlight(true), PhoneCommand.Clock(time = true, date = false))),
+      parse("prende la linterna y dime la hora"),
+    )
+    assertEquals(
+      PhoneCommand.Chain(listOf(PhoneCommand.Battery, PhoneCommand.GoHome)),
+      parse("cuánta batería tengo y luego ve a inicio"),
+    )
+    assertEquals(
+      PhoneCommand.Chain(listOf(PhoneCommand.Timer(300), PhoneCommand.OpenApp(PhoneApp.CHROME), PhoneCommand.ScrollScreen(true))),
+      parse("pon un temporizador de 5 minutos y abre Chrome y baja la pantalla"),
+    )
+    // Un "y" que es parte de un solo comando no parte la frase.
+    assertEquals(PhoneCommand.AddNote("comprar pan y leche"), parse("anota comprar pan y leche"))
+    assertEquals(PhoneCommand.TypeText("hola y chau"), parse("escribe hola y chau"))
+    assertEquals(PhoneCommand.Alarm(7, 15), parse("alarma a las 7 y cuarto"))
+    assertNull(parse("abre WhatsApp y dime los mensajes de Juan"))
+  }
+
+  @Test fun timerForAMoment() {
+    assertEquals(PhoneCommand.Timer(300), parse("pon un temporizador de 5 minutos"))
+    assertEquals(PhoneCommand.Timer(300), parse("temporizador de cinco minutos"))
+    assertEquals(PhoneCommand.Timer(3600), parse("ponme un temporizador de una hora"))
+    assertEquals(PhoneCommand.Timer(1800), parse("temporizador de media hora"))
+    assertEquals(PhoneCommand.Timer(90), parse("pon un temporizador de 1 minuto y 30 segundos"))
+    assertNull(parse("temporizador"))
+    assertNull(parse("pon un temporizador"))
+    assertNull(parse("el temporizador de la cocina"))
+  }
+
+  @Test fun notificationsOnTheShade() {
+    assertEquals(PhoneCommand.ReadNotifications, parse("¿qué notificaciones tengo?"))
+    assertEquals(PhoneCommand.ReadNotifications, parse("léeme las notificaciones"))
+    assertEquals(PhoneCommand.ReadNotifications, parse("¿quién me escribió?"))
+    assertEquals(PhoneCommand.ReadNotifications, parse("dime qué notificaciones tengo"))
+    assertEquals(PhoneCommand.ReadNotifications, parse("¿qué me llegó?"))
+    assertNull(parse("pon una notificación"))
+  }
+
+  @Test fun agendaFromTheCalendar() {
+    assertEquals(PhoneCommand.Agenda(0), parse("¿qué tengo hoy?"))
+    assertEquals(PhoneCommand.Agenda(0), parse("qué tengo en el calendario"))
+    assertEquals(PhoneCommand.Agenda(1), parse("¿qué tengo mañana?"))
+    assertEquals(PhoneCommand.Agenda(-1), parse("¿cuál es mi próxima reunión?"))
+    assertEquals(PhoneCommand.Agenda(-1), parse("cuándo es mi próxima cita"))
+    assertNull(parse("qué tengo"))
   }
 
   private fun at(hour: Int, minute: Int, day: Int = 20): Long = Calendar.getInstance().apply {

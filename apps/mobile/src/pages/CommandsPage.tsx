@@ -125,6 +125,34 @@ export function CommandsPage({ back }: { back: () => void }) {
                 />
               </>
             ) : null}
+            <Text style={type.meta}>{t("commandsNotifs")}</Text>
+            <Text style={s.examples}>
+              {status?.notifications ? t("commandsNotifsOn") : t("commandsNotifsOff")}
+            </Text>
+            {status && !status.notifications ? (
+              <Button
+                label={t("commandsNotifsEnable")}
+                icon="Bell"
+                style={{ alignSelf: "stretch" }}
+                onPress={() => {
+                  commandsNative.openNotificationAccessSettings().catch(() => undefined);
+                }}
+              />
+            ) : null}
+            <Text style={type.meta}>{t("commandsPerms")}</Text>
+            <Text style={s.examples}>
+              {status && status.contacts && status.calendar ? t("commandsPermsOn") : t("commandsPermsOff")}
+            </Text>
+            {status && !(status.contacts && status.calendar) ? (
+              <Button
+                label={t("commandsPermsOpen")}
+                icon="Settings"
+                style={{ alignSelf: "stretch" }}
+                onPress={() => {
+                  commandsNative.openAppSettings().catch(() => undefined);
+                }}
+              />
+            ) : null}
             <Text style={type.meta}>{t("commandsKept", { r: status?.reminders ?? 0, n: status?.notes ?? 0 })}</Text>
           </Card>
 

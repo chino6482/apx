@@ -101,6 +101,13 @@ sealed class PhoneCommand {
   object ListFiles : PhoneCommand()
   data class ReadFile(val name: String) : PhoneCommand()
   data class SaveFile(val name: String, val text: String) : PhoneCommand()
+  /** "pon un temporizador de 5 minutos": a countdown the phone's own clock app runs. */
+  data class Timer(val seconds: Int) : PhoneCommand()
+  object ReadNotifications : PhoneCommand()
+  /** "qué tengo hoy" (0), "qué tengo mañana" (1), "cuál es mi próxima reunión" (-1). */
+  data class Agenda(val day: Int) : PhoneCommand()
+  /** Two or three commands said in one sentence ("abre WhatsApp y prende la linterna"), run one after the other. */
+  data class Chain(val parts: List<PhoneCommand>) : PhoneCommand()
 }
 
 /**
@@ -207,9 +214,61 @@ object CommandRouter {
   fun parse(text: String, now: Calendar = Calendar.getInstance()): PhoneCommand? {
     val words = clean(text).split(" ").filter { it.isNotEmpty() }
     if (words.isEmpty()) return null
+    return parseChain(words, now, 2)
+  }
+
+  /** Exactly one command, with no chaining: "abre WhatsApp", "prende la linterna". */
+  private fun parseOne(words: List<String>, now: Calendar): PhoneCommand? {
+    if (words.isEmpty()) return null
     val s = words.joinToString(" ")
-    return flashlight(words) ?: openApp(words) ?: battery(words) ?: clock(words, s) ?: alarm(words, now)
-      ?: remind(words, now) ?: noteCmd(words) ?: screen(words) ?: dial(words) ?: where(s) ?: files(words)
+    return flashlight(words) ?: openApp(words) ?: battery(words) ?: clock(words, s) ?: timer(words)
+      ?: alarm(words, now) ?: remind(words, now) ?: noteCmd(words) ?: screen(words) ?: dial(words) ?: where(s)
+      ?: notifications(s) ?: agenda(s) ?: files(words)
+  }
+
+  private val JOINERS = setOf("y", "luego", "despues", "enseguida", "tambien")
+
+  /**
+   * One command, or up to three in the same sentence ("abre WhatsApp y prende la linterna", "baja y toca Aceptar").
+   * It is only cut at " y " / " luego " / " despues " when what comes before is a whole command by itself; otherwise
+   * the sentence goes on to the agent ("abre WhatsApp y dime los mensajes de Juan"). splits = how many cuts are left.
+   */
+  private fun parseChain(words: List<String>, now: Calendar, splits: Int): PhoneCommand? {
+    val one = parseOne(words, now)
+    // Si toda la frase ya es un comando completo ("dime la hora y la fecha", "alarma a las 7 y cuarto"), se queda
+    // entera. Los que toman texto libre ("toca …", "escribe …", "anota …", "recuérdame …") se parten si ambos lados
+    // son comandos por sí solos: "toca Enviar y baja" es tocar y bajar; "anota comprar pan y leche" es una sola nota.
+    if (one != null && !freeText(one)) return one
+    if (splits > 0) {
+      for (i in 1 until words.size - 1) {
+        if (words[i] !in JOINERS) continue
+        var start = i + 1
+        if (words[i] == "y" && words.getOrNull(start) in setOf("luego", "despues", "tambien", "enseguida")) start++
+        val first = parseOne(words.subList(0, i), now) ?: continue
+        val rest = parseChain(words.subList(start, words.size), now, splits - 1) ?: continue
+        return PhoneCommand.Chain(listOf(first) + if (rest is PhoneCommand.Chain) rest.parts else listOf(rest))
+      }
+    }
+    return one
+  }
+
+  private fun freeText(c: PhoneCommand): Boolean = when (c) {
+    is PhoneCommand.Tap, is PhoneCommand.TypeText, is PhoneCommand.AddNote, is PhoneCommand.Remind,
+    is PhoneCommand.SaveFile -> true
+    else -> false
+  }
+
+  /** A length of time as it is said: "5 minutos", "1 hora y 30 minutos". */
+  fun durationText(seconds: Int): String {
+    val h = seconds / 3600
+    val m = (seconds % 3600) / 60
+    val s = seconds % 60
+    val parts = listOfNotNull(
+      if (h > 0) if (h == 1) "1 hora" else "$h horas" else null,
+      if (m > 0) if (m == 1) "1 minuto" else "$m minutos" else null,
+      if (s > 0) if (s == 1) "1 segundo" else "$s segundos" else null,
+    )
+    return parts.joinToString(" ")
   }
 
   /** How the phone describes the command it took, for the log and the try-out box. */
@@ -238,6 +297,14 @@ object CommandRouter {
     PhoneCommand.ListFiles -> "Listar archivos"
     is PhoneCommand.ReadFile -> "Leer el archivo ${c.name}"
     is PhoneCommand.SaveFile -> "Guardar el archivo ${c.name}"
+    is PhoneCommand.Timer -> "Temporizador: ${durationText(c.seconds)}"
+    PhoneCommand.ReadNotifications -> "Leer las notificaciones"
+    is PhoneCommand.Agenda -> when (c.day) {
+      1 -> "Agenda de mañana"
+      -1 -> "Próximo evento"
+      else -> "Agenda de hoy"
+    }
+    is PhoneCommand.Chain -> c.parts.joinToString(" y ") { describe(it) }
   }
 
   private fun number(word: String): Int? = word.toIntOrNull() ?: NUMBER_WORDS[word]
@@ -577,6 +644,68 @@ object CommandRouter {
       return PhoneCommand.TypeText(rest.joinToString(" "))
     }
     return null
+  }
+
+  // ---------------------------------------------------------------- temporizador, notificaciones, agenda
+
+  private val TIMER_WORD = setOf("temporizador", "timer")
+  private val TIMER_SAID = setOf(
+    "pon", "ponme", "poner", "un", "una", "el", "la", "temporizador", "timer", "de", "para", "en", "minuto", "minutos",
+    "hora", "horas", "segundo", "segundos", "y", "media", "medio", "por", "favor", "inicia", "iniciar", "iniciame",
+    "empieza", "cuenta", "regresiva", "atras", "con", "hazme", "haz", "ahora",
+  )
+
+  private fun timer(words: List<String>): PhoneCommand? {
+    if (words.none { it in TIMER_WORD }) return null
+    if (words.any { it !in TIMER_SAID && number(it) == null }) return null
+    var total = 0
+    var found = false
+    var i = 0
+    while (i < words.size) {
+      val w = words[i]
+      val next = words.getOrNull(i + 1) ?: ""
+      val n = number(w)
+      when {
+        w == "media" && next.startsWith("hora") -> { total += 1800; found = true; i += 2 }
+        n != null && next.startsWith("hora") -> { total += n * 3600; found = true; i += 2 }
+        n != null && next.startsWith("minuto") -> { total += n * 60; found = true; i += 2 }
+        n != null && next.startsWith("segundo") -> { total += n; found = true; i += 2 }
+        else -> i++
+      }
+    }
+    if (!found || total <= 0 || total > 24 * 3600) return null
+    return PhoneCommand.Timer(total)
+  }
+
+  private val NOTIF_SAID = setOf(
+    "que notificaciones tengo", "que notificaciones hay", "leeme las notificaciones", "lee las notificaciones",
+    "dime las notificaciones", "dime que notificaciones tengo", "dime que notificaciones hay", "mis notificaciones",
+    "notificaciones", "que me llego", "que me ha llegado", "quien me escribio", "quien me ha escrito",
+    "que mensajes tengo", "tengo notificaciones", "tengo mensajes nuevos", "que hay de nuevo", "novedades del telefono",
+  )
+
+  private fun notifications(s: String): PhoneCommand? = if (s in NOTIF_SAID) PhoneCommand.ReadNotifications else null
+
+  private val AGENDA_TODAY = setOf(
+    "que tengo hoy", "que tengo hoy en el calendario", "que tengo en el calendario", "que tengo en mi calendario",
+    "que hay en mi calendario hoy", "que hay hoy en mi calendario", "mi agenda de hoy", "dime mi agenda de hoy",
+    "que tengo en la agenda", "que tengo pendiente hoy", "cuales son mis eventos de hoy", "que eventos tengo hoy",
+  )
+  private val AGENDA_TOMORROW = setOf(
+    "que tengo manana", "que tengo manana en el calendario", "mi agenda de manana", "que eventos tengo manana",
+    "que hay manana en mi calendario",
+  )
+  private val AGENDA_NEXT = setOf(
+    "cual es mi proxima reunion", "cuando es mi proxima reunion", "mi proxima reunion", "cual es mi proxima cita",
+    "cuando es mi proxima cita", "cual es mi siguiente evento", "cuando es mi siguiente evento", "proximo evento",
+    "proxima reunion", "mi proximo evento", "que tengo proximo",
+  )
+
+  private fun agenda(s: String): PhoneCommand? = when (s) {
+    in AGENDA_TODAY -> PhoneCommand.Agenda(0)
+    in AGENDA_TOMORROW -> PhoneCommand.Agenda(1)
+    in AGENDA_NEXT -> PhoneCommand.Agenda(-1)
+    else -> null
   }
 
   private fun files(words: List<String>): PhoneCommand? {

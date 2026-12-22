@@ -3,6 +3,7 @@ package dev.apx.voice.commands
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
+import android.app.Notification
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -18,6 +19,8 @@ import android.os.BatteryManager
 import android.os.Handler
 import android.os.Looper
 import android.provider.AlarmClock
+import android.provider.CalendarContract
+import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
@@ -38,6 +41,8 @@ class PhoneActions(private val context: Context) {
   fun run(command: PhoneCommand, done: (Outcome) -> Unit) {
     when (command) {
       PhoneCommand.WhereAmI -> whereAmI(done)
+      // Varios comandos en una frase: de a uno, con una pausa corta para que la pantalla se asiente.
+      is PhoneCommand.Chain -> runChain(command.parts, 0, mutableListOf(), true, done)
       // La pantalla se lee y se toca en el hilo principal, como pide Android.
       is PhoneCommand.ReadScreen, is PhoneCommand.Tap, is PhoneCommand.TypeText, is PhoneCommand.ScrollScreen,
       PhoneCommand.GoBack, PhoneCommand.GoHome -> Handler(Looper.getMainLooper()).post {
@@ -68,8 +73,34 @@ class PhoneActions(private val context: Context) {
     PhoneCommand.ListFiles -> listFiles()
     is PhoneCommand.ReadFile -> readFile(command.name)
     is PhoneCommand.SaveFile -> saveFile(command.name, command.text)
+    is PhoneCommand.Timer -> startTimer(command.seconds)
+    PhoneCommand.ReadNotifications -> readNotifications()
+    is PhoneCommand.Agenda -> agenda(command.day)
+    is PhoneCommand.Chain -> Outcome(false, "Los comandos encadenados van de a uno.")
     is PhoneCommand.ReadScreen, is PhoneCommand.Tap, is PhoneCommand.TypeText, is PhoneCommand.ScrollScreen,
     PhoneCommand.GoBack, PhoneCommand.GoHome -> access(command)
+  }
+
+  /** "abre WhatsApp y prende la linterna": each part is run and answered in order, then the replies go out together. */
+  private fun runChain(
+    parts: List<PhoneCommand>,
+    index: Int,
+    replies: MutableList<String>,
+    allOk: Boolean,
+    done: (Outcome) -> Unit,
+  ) {
+    if (index >= parts.size) {
+      done(Outcome(allOk, replies.joinToString(" ")))
+      return
+    }
+    val main = Handler(Looper.getMainLooper())
+    val step = Runnable {
+      run(parts[index]) { out ->
+        replies.add(out.reply)
+        main.postDelayed({ runChain(parts, index + 1, replies, allOk && out.ok, done) }, 400)
+      }
+    }
+    if (index == 0) step.run() else main.postDelayed(step, 400)
   }
 
   private fun flashlight(on: Boolean): Outcome = try {
@@ -137,12 +168,7 @@ class PhoneActions(private val context: Context) {
   }
 
   private fun dial(cmd: PhoneCommand.Dial): Outcome {
-    val number = cmd.number
-      ?: return Outcome(
-        false,
-        "No puedo buscar contactos por nombre en esta versión: no tengo permiso de contactos. " +
-          "Dime el número y te lo abro en el marcador.",
-      )
+    val number = cmd.number ?: findContactNumber(cmd.who) ?: return noContact(cmd.who)
     return try {
       // ACTION_DIAL only opens the dialer with the number typed: the owner taps call, the phone never calls by itself.
       context.startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -150,6 +176,67 @@ class PhoneActions(private val context: Context) {
     } catch (e: Exception) {
       Log.w(TAG, "dial: $e")
       Outcome(false, "No pude abrir el marcador.")
+    }
+  }
+
+  private fun noContact(who: String): Outcome {
+    val allowed = context.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+    return if (!allowed) {
+      Outcome(
+        false,
+        "No puedo buscar contactos por nombre: no tengo permiso de contactos. Dime el número y te lo abro en el marcador.",
+      )
+    } else {
+      Outcome(false, "No encontré a $who en tus contactos. Dime el número y te lo abro en el marcador.")
+    }
+  }
+
+  /** A contact's number by name ("llama a Juan"): the name as it is, else one that starts with it (READ_CONTACTS). */
+  private fun findContactNumber(who: String): String? {
+    if (context.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
+    val hits = mutableListOf<Pair<String, String>>()
+    try {
+      val proj = arrayOf(
+        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER,
+      )
+      context.contentResolver.query(
+        ContactsContract.CommonDataKinds.Phone.CONTENT_URI, proj,
+        "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?", arrayOf("%$who%"),
+        "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC",
+      )?.use { c ->
+        while (c.moveToNext() && hits.size < 10) {
+          val name = c.getString(0)?.trim().orEmpty()
+          val num = c.getString(1)?.replace(" ", "")?.replace("-", "")?.trim().orEmpty()
+          if (name.isNotEmpty() && num.isNotEmpty()) hits.add(name to num)
+        }
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "contacts: $e")
+    }
+    val hit = hits.firstOrNull { it.first.equals(who, ignoreCase = true) }
+      ?: hits.firstOrNull { it.first.lowercase().startsWith(who.lowercase()) }
+      ?: hits.firstOrNull()
+    return hit?.second
+  }
+
+  private fun startTimer(seconds: Int): Outcome {
+    val set = Intent(AlarmClock.ACTION_SET_TIMER)
+      .putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+      .putExtra(AlarmClock.EXTRA_MESSAGE, "JecAgent")
+      .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    return try {
+      context.startActivity(set)
+      Outcome(true, "Temporizador puesto: ${CommandRouter.durationText(seconds)}.")
+    } catch (e: Exception) {
+      Log.w(TAG, "timer: $e")
+      try {
+        context.startActivity(Intent(AlarmClock.ACTION_SHOW_TIMERS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        Outcome(false, "No pude poner el temporizador; te abrí el reloj para que lo pongas.")
+      } catch (e2: Exception) {
+        Log.w(TAG, "timer: $e2")
+        Outcome(false, "No pude abrir el reloj.")
+      }
     }
   }
 
@@ -360,6 +447,108 @@ class PhoneActions(private val context: Context) {
     if (fs.tree == null) return noFolder()
     val saved = fs.save(name, text) ?: return Outcome(false, "No pude guardar el archivo $name.")
     return Outcome(true, "Guardé $saved en ${fs.folderName}.")
+  }
+
+  // ---------------------------------------------------------------- notificaciones y agenda
+
+  private fun readNotifications(): Outcome {
+    if (!JecNotifsService.connected() && !JecNotifsService.enabledInSettings(context)) {
+      return Outcome(false, "No tengo acceso a las notificaciones. Anda a Ajustes, Acceso a notificaciones, y activa JecAgent.")
+    }
+    val items = JecNotifsService.current()
+    if (items.isEmpty()) return Outcome(true, "No tienes notificaciones.")
+    val pm = context.packageManager
+    val now = System.currentTimeMillis()
+    val lines = items.take(6).mapNotNull { sbn ->
+      val extras = sbn.notification.extras ?: return@mapNotNull null
+      val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+      val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
+        ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString()?.trim().orEmpty()
+      val body = when {
+        title.isNotEmpty() && text.isNotEmpty() -> "${cut(title, 40)}: ${cut(text, 90)}"
+        title.isNotEmpty() -> cut(title, 90)
+        else -> cut(text, 110)
+      }
+      if (body.isEmpty()) null else "${appName(sbn.packageName, pm)}, $body (${ago(now - sbn.postTime)})"
+    }
+    if (lines.isEmpty()) return Outcome(true, "No tienes notificaciones que leer.")
+    val head = if (items.size == 1) "Tienes una notificación:" else "Tienes ${items.size} notificaciones. Las últimas:"
+    return Outcome(true, "$head\n" + lines.joinToString(".\n"))
+  }
+
+  private fun cut(s: String, max: Int): String = if (s.length <= max) s else s.substring(0, max).trimEnd() + "…"
+
+  private fun appName(pkg: String, pm: PackageManager): String = try {
+    pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+  } catch (e: Exception) {
+    pkg
+  }
+
+  private fun ago(ms: Long): String = when {
+    ms < 60_000 -> "recién"
+    ms < 120_000 -> "hace un minuto"
+    ms < 3_600_000 -> "hace ${ms / 60_000} minutos"
+    ms < 7_200_000 -> "hace una hora"
+    ms < 86_400_000 -> "hace ${ms / 3_600_000} horas"
+    else -> "hace ${ms / 86_400_000} días"
+  }
+
+  /**
+   * The calendar: "qué tengo hoy" (day 0), "qué tengo mañana" (1) or "cuál es mi próxima reunión" (-1).
+   * Reads the phone's own calendars; nothing is written.
+   */
+  private fun agenda(day: Int): Outcome {
+    if (context.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
+      return Outcome(false, "No tengo permiso de calendario. Abre los ajustes de JecAgent, Permisos, y activa Calendario.")
+    }
+    val now = Calendar.getInstance()
+    val from = now.clone() as Calendar
+    val to = now.clone() as Calendar
+    when (day) {
+      1 -> {
+        from.add(Calendar.DAY_OF_YEAR, 1)
+        from.set(Calendar.HOUR_OF_DAY, 0); from.set(Calendar.MINUTE, 0); from.set(Calendar.SECOND, 0)
+        from.set(Calendar.MILLISECOND, 0)
+        to.timeInMillis = from.timeInMillis
+        to.set(Calendar.HOUR_OF_DAY, 23); to.set(Calendar.MINUTE, 59); to.set(Calendar.SECOND, 59)
+      }
+      -1 -> to.add(Calendar.DAY_OF_YEAR, 30)
+      else -> { to.set(Calendar.HOUR_OF_DAY, 23); to.set(Calendar.MINUTE, 59); to.set(Calendar.SECOND, 59) }
+    }
+    val events = mutableListOf<String>()
+    try {
+      val uri = CalendarContract.Instances.CONTENT_URI.buildUpon()
+        .appendPath(from.timeInMillis.toString()).appendPath(to.timeInMillis.toString()).build()
+      val cols = arrayOf(
+        CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN, CalendarContract.Instances.ALL_DAY,
+        CalendarContract.Instances.EVENT_LOCATION,
+      )
+      val limit = if (day == -1) 1 else 6
+      context.contentResolver.query(uri, cols, null, null, "${CalendarContract.Instances.BEGIN} ASC")?.use { c ->
+        while (c.moveToNext() && events.size < limit) {
+          val title = c.getString(0)?.trim().orEmpty().ifEmpty { "Evento" }
+          val begin = c.getLong(1)
+          val allDay = c.getInt(2) == 1
+          val place = c.getString(3)?.trim().orEmpty()
+          val t = Calendar.getInstance().apply { timeInMillis = begin }
+          val hm = String.format(Locale.US, "%d:%02d", t.get(Calendar.HOUR_OF_DAY), t.get(Calendar.MINUTE))
+          val whenPart = if (allDay) "todo el día: " else "a las $hm: "
+          events.add(whenPart + title + if (place.isNotEmpty()) " ($place)" else "")
+        }
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "agenda: $e")
+      return Outcome(false, "No pude leer el calendario.")
+    }
+    val count = if (events.size == 1) "un evento" else "${events.size} eventos"
+    return when {
+      events.isEmpty() && day == 1 -> Outcome(true, "No tienes eventos mañana.")
+      events.isEmpty() && day == -1 -> Outcome(true, "No tienes eventos en los próximos 30 días.")
+      events.isEmpty() -> Outcome(true, "No te quedan eventos hoy.")
+      day == 1 -> Outcome(true, "Mañana tienes $count: " + events.joinToString("; "))
+      day == -1 -> Outcome(true, "Tu próximo evento es " + events[0])
+      else -> Outcome(true, "Hoy te quedan $count: " + events.joinToString("; "))
+    }
   }
 
   companion object {

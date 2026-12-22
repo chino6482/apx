@@ -42,6 +42,14 @@ export type AgentStatus = {
   folder: string;
   /** The phone lets JecAgent set exact alarms (reminders to the minute). */
   exactAlarms: boolean;
+  /** JecAgent's access to notifications is connected right now ("¿qué notificaciones tengo?"). */
+  notifications: boolean;
+  /** The owner turned on JecAgent in the phone's notification access settings. */
+  notificationAccess: boolean;
+  /** The phone lets JecAgent read contacts ("llama a Juan"). */
+  contacts: boolean;
+  /** The phone lets JecAgent read the calendar ("¿qué tengo hoy?"). */
+  calendar: boolean;
 };
 
 type RawConfig = Omit<CommandsConfig, "available">;
@@ -53,6 +61,8 @@ type NativeModule = {
   getAgentStatus(): Promise<AgentStatus>;
   openAccessibilitySettings(): Promise<void>;
   openExactAlarmSettings(): Promise<void>;
+  openNotificationAccessSettings(): Promise<void>;
+  openAppSettings(): Promise<void>;
   pickFolder(): Promise<{ ok: boolean; folder: string }>;
 };
 
@@ -63,6 +73,10 @@ const NO_STATUS: AgentStatus = {
   reminders: 0,
   folder: "",
   exactAlarms: false,
+  notifications: false,
+  notificationAccess: false,
+  contacts: false,
+  calendar: false,
 };
 
 const OFF: CommandsConfig = {
@@ -106,6 +120,9 @@ export const commandsNative = {
   },
   openAccessibilitySettings: (): Promise<void> => mod?.openAccessibilitySettings() ?? Promise.resolve(),
   openExactAlarmSettings: (): Promise<void> => mod?.openExactAlarmSettings() ?? Promise.resolve(),
+  openNotificationAccessSettings: (): Promise<void> =>
+    mod?.openNotificationAccessSettings() ?? Promise.resolve(),
+  openAppSettings: (): Promise<void> => mod?.openAppSettings() ?? Promise.resolve(),
   async pickFolder(): Promise<{ ok: boolean; folder: string }> {
     if (!mod) return { ok: false, folder: "" };
     return mod.pickFolder();
