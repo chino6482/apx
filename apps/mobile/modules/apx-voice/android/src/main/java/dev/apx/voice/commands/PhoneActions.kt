@@ -1,6 +1,7 @@
 package dev.apx.voice.commands
 
 import android.Manifest
+import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -37,6 +38,17 @@ class PhoneActions(private val context: Context) {
   fun run(command: PhoneCommand, done: (Outcome) -> Unit) {
     when (command) {
       PhoneCommand.WhereAmI -> whereAmI(done)
+      // La pantalla se lee y se toca en el hilo principal, como pide Android.
+      is PhoneCommand.ReadScreen, is PhoneCommand.Tap, is PhoneCommand.TypeText, is PhoneCommand.ScrollScreen,
+      PhoneCommand.GoBack, PhoneCommand.GoHome -> Handler(Looper.getMainLooper()).post {
+        val out = try {
+          access(command)
+        } catch (e: Exception) {
+          Log.w(TAG, "accessibility: $e")
+          Outcome(false, "No pude hacerlo en la pantalla.")
+        }
+        done(out)
+      }
       else -> done(runNow(command))
     }
   }
@@ -49,6 +61,15 @@ class PhoneActions(private val context: Context) {
     is PhoneCommand.Dial -> dial(command)
     is PhoneCommand.Alarm -> setAlarm(command.hour, command.minute)
     PhoneCommand.WhereAmI -> Outcome(false, "Consultando la ubicación…")
+    is PhoneCommand.Remind -> remind(command)
+    is PhoneCommand.AddNote -> addNote(command.text)
+    PhoneCommand.ReadNotes -> readNotes()
+    PhoneCommand.DeleteLastNote -> deleteLastNote()
+    PhoneCommand.ListFiles -> listFiles()
+    is PhoneCommand.ReadFile -> readFile(command.name)
+    is PhoneCommand.SaveFile -> saveFile(command.name, command.text)
+    is PhoneCommand.ReadScreen, is PhoneCommand.Tap, is PhoneCommand.TypeText, is PhoneCommand.ScrollScreen,
+    PhoneCommand.GoBack, PhoneCommand.GoHome -> access(command)
   }
 
   private fun flashlight(on: Boolean): Outcome = try {
@@ -234,6 +255,111 @@ class PhoneActions(private val context: Context) {
       else "Estás en $coords$acc. Mapa: https://maps.google.com/?q=${loc.latitude},${loc.longitude}"
       done(Outcome(true, reply))
     }.start()
+  }
+
+  // ---------------------------------------------------------------- recordatorios y notas
+
+  private fun remind(c: PhoneCommand.Remind): Outcome {
+    if (c.at <= System.currentTimeMillis()) return Outcome(false, "Esa hora ya pasó.")
+    val r = RemindersStore(context).add(c.text, c.at)
+    Reminders.schedule(context, r)
+    return Outcome(true, "Listo. Te recuerdo ${whenText(c.at)}: ${c.text}")
+  }
+
+  private fun whenText(at: Long): String {
+    val cal = Calendar.getInstance().apply { timeInMillis = at }
+    val now = Calendar.getInstance()
+    val hm = String.format(Locale.US, "%d:%02d", cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE))
+    val tomorrow = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
+    return when {
+      cal.get(Calendar.YEAR) == now.get(Calendar.YEAR) && cal.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR) ->
+        "a las $hm"
+      cal.get(Calendar.YEAR) == tomorrow.get(Calendar.YEAR) && cal.get(Calendar.DAY_OF_YEAR) == tomorrow.get(Calendar.DAY_OF_YEAR) ->
+        "mañana a las $hm"
+      else -> "el ${cal.get(Calendar.DAY_OF_MONTH)}/${cal.get(Calendar.MONTH) + 1} a las $hm"
+    }
+  }
+
+  private fun addNote(text: String): Outcome {
+    NotesStore(context).add(text)
+    return Outcome(true, "Anotado: $text")
+  }
+
+  private fun readNotes(): Outcome {
+    val all = NotesStore(context).all()
+    if (all.isEmpty()) return Outcome(true, "No tenés notas.")
+    val last = all.takeLast(5)
+    val body = last.mapIndexed { i, n -> "${i + 1}) ${n.text}" }.joinToString("\n")
+    val head = if (all.size == 1) "Tenés una nota:" else "Tenés ${all.size} notas. Las últimas:"
+    return Outcome(true, "$head\n$body")
+  }
+
+  private fun deleteLastNote(): Outcome {
+    val n = NotesStore(context).removeLast() ?: return Outcome(false, "No tenés notas para borrar.")
+    return Outcome(true, "Borré la última nota: ${n.text}")
+  }
+
+  // ---------------------------------------------------------------- la pantalla (servicio de accesibilidad)
+
+  private fun noAccessibility(): Outcome = Outcome(
+    false,
+    "La accesibilidad de JecAgent está apagada. Andá a Ajustes, Accesibilidad y actívala.",
+  )
+
+  private fun access(command: PhoneCommand): Outcome {
+    val svc = JecAccessService.instance ?: return noAccessibility()
+    return when (command) {
+      PhoneCommand.ReadScreen -> {
+        val text = svc.screenText()
+        if (text.isBlank()) Outcome(false, "No pude leer nada en la pantalla.") else Outcome(true, text)
+      }
+      is PhoneCommand.Tap ->
+        if (svc.tap(command.target)) Outcome(true, "Toqué «${command.target}».")
+        else Outcome(false, "No encontré «${command.target}» en la pantalla.")
+      is PhoneCommand.TypeText ->
+        if (svc.typeText(command.text)) Outcome(true, "Escribí: ${command.text}")
+        else Outcome(false, "No encontré dónde escribir en la pantalla.")
+      is PhoneCommand.ScrollScreen ->
+        if (svc.scroll(command.down)) Outcome(true, if (command.down) "Bajé la pantalla." else "Subí la pantalla.")
+        else Outcome(false, "No pude desplazar la pantalla.")
+      PhoneCommand.GoBack ->
+        if (svc.global(AccessibilityService.GLOBAL_ACTION_BACK)) Outcome(true, "Volví atrás.")
+        else Outcome(false, "No pude volver atrás.")
+      PhoneCommand.GoHome ->
+        if (svc.global(AccessibilityService.GLOBAL_ACTION_HOME)) Outcome(true, "Fui al inicio.")
+        else Outcome(false, "No pude ir al inicio.")
+      else -> Outcome(false, "Eso no es de la pantalla.")
+    }
+  }
+
+  // ---------------------------------------------------------------- archivos en la carpeta elegida
+
+  private fun noFolder(): Outcome = Outcome(
+    false,
+    "Todavía no elegí carpeta. Andá a Comandos del teléfono y toca Elegir carpeta.",
+  )
+
+  private fun listFiles(): Outcome {
+    val fs = FilesStore(context)
+    if (fs.tree == null) return noFolder()
+    val names = fs.names()
+    if (names.isEmpty()) return Outcome(true, "La carpeta ${fs.folderName} está vacía.")
+    val shown = names.take(20).joinToString(", ")
+    return Outcome(true, "En ${fs.folderName} hay ${names.size} archivos: $shown")
+  }
+
+  private fun readFile(name: String): Outcome {
+    val fs = FilesStore(context)
+    if (fs.tree == null) return noFolder()
+    val text = fs.read(name) ?: return Outcome(false, "No encontré el archivo $name en ${fs.folderName}.")
+    return Outcome(true, text)
+  }
+
+  private fun saveFile(name: String, text: String): Outcome {
+    val fs = FilesStore(context)
+    if (fs.tree == null) return noFolder()
+    val saved = fs.save(name, text) ?: return Outcome(false, "No pude guardar el archivo $name.")
+    return Outcome(true, "Guardé $saved en ${fs.folderName}.")
   }
 
   companion object {

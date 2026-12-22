@@ -28,12 +28,41 @@ export type CommandTest = {
   reply: string;
 };
 
+/** What the phone needs for the heavier commands (screen, files, reminders) and what it keeps right now. */
+export type AgentStatus = {
+  /** The accessibility service is connected right now. */
+  accessibility: boolean;
+  /** The owner turned it on in the phone's settings (it may still be starting up). */
+  accessibilityOn: boolean;
+  /** Notes kept ("toma nota…"). */
+  notes: number;
+  /** Reminders waiting to ring. */
+  reminders: number;
+  /** Name of the folder picked for files; "" when none. */
+  folder: string;
+  /** The phone lets JecAgent set exact alarms (reminders to the minute). */
+  exactAlarms: boolean;
+};
+
 type RawConfig = Omit<CommandsConfig, "available">;
 
 type NativeModule = {
   getConfig(): Promise<RawConfig>;
   setConfig(values: { enabled?: boolean }): Promise<void>;
   test(text: string): Promise<CommandTest>;
+  getAgentStatus(): Promise<AgentStatus>;
+  openAccessibilitySettings(): Promise<void>;
+  openExactAlarmSettings(): Promise<void>;
+  pickFolder(): Promise<{ ok: boolean; folder: string }>;
+};
+
+const NO_STATUS: AgentStatus = {
+  accessibility: false,
+  accessibilityOn: false,
+  notes: 0,
+  reminders: 0,
+  folder: "",
+  exactAlarms: false,
 };
 
 const OFF: CommandsConfig = {
@@ -70,5 +99,15 @@ export const commandsNative = {
   async test(text: string): Promise<CommandTest> {
     if (!mod) return { matched: false, ok: false, command: "", reply: "" };
     return mod.test(text);
+  },
+  async agentStatus(): Promise<AgentStatus> {
+    if (!mod) return NO_STATUS;
+    return { ...NO_STATUS, ...(await mod.getAgentStatus()) };
+  },
+  openAccessibilitySettings: (): Promise<void> => mod?.openAccessibilitySettings() ?? Promise.resolve(),
+  openExactAlarmSettings: (): Promise<void> => mod?.openExactAlarmSettings() ?? Promise.resolve(),
+  async pickFolder(): Promise<{ ok: boolean; folder: string }> {
+    if (!mod) return { ok: false, folder: "" };
+    return mod.pickFolder();
   },
 };

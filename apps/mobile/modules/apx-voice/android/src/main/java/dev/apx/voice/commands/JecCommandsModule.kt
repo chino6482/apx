@@ -1,6 +1,12 @@
 package dev.apx.voice.commands
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.util.Log
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
@@ -8,11 +14,14 @@ import expo.modules.kotlin.modules.ModuleDefinition
 
 /**
  * The JS side of "Comandos del teléfono" (src/commands/native.ts): the general switch, the last command the phone
- * took, and the try-out box that runs a typed command for real and says what it did.
+ * took, the try-out box that runs a typed command for real, and what the phone needs to do the rest: the
+ * accessibility service, the files folder and the reminders/notes that are kept.
  */
 class JecCommandsModule : Module() {
   private val context: Context
     get() = appContext.reactContext?.applicationContext ?: throw Exceptions.ReactContextLost()
+
+  private var folderPromise: Promise? = null
 
   override fun definition() = ModuleDefinition {
     Name("JecCommands")
@@ -29,5 +38,77 @@ class JecCommandsModule : Module() {
     AsyncFunction("test") { text: String, promise: Promise ->
       LocalVoice.test(context, text) { result -> promise.resolve(result) }
     }
+
+    AsyncFunction("getAgentStatus") {
+      mapOf(
+        "accessibility" to (JecAccessService.instance != null),
+        "accessibilityOn" to JecAccessService.enabledInSettings(context),
+        "notes" to NotesStore(context).all().size,
+        "reminders" to RemindersStore(context).all().size,
+        "folder" to FilesStore(context).folderName,
+        "exactAlarms" to Reminders.canExact(context),
+      )
+    }
+
+    AsyncFunction("openAccessibilitySettings") {
+      context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    AsyncFunction("openExactAlarmSettings") {
+      val intent = if (Build.VERSION.SDK_INT >= 31) {
+        Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + context.packageName))
+      } else {
+        Intent(Settings.ACTION_SETTINGS)
+      }
+      context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** The system picker: the owner chooses one folder; JecAgent keeps read/write inside it. */
+    AsyncFunction("pickFolder") { promise: Promise ->
+      val activity = appContext.currentActivity
+      if (activity == null) {
+        promise.resolve(mapOf("ok" to false, "folder" to ""))
+        return@AsyncFunction
+      }
+      folderPromise?.resolve(mapOf("ok" to false, "folder" to ""))
+      folderPromise = promise
+      val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+          Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
+      )
+      try {
+        @Suppress("DEPRECATION")
+        activity.startActivityForResult(intent, FOLDER_REQUEST)
+      } catch (e: Exception) {
+        Log.w(PhoneActions.TAG, "pick folder: $e")
+        folderPromise = null
+        promise.resolve(mapOf("ok" to false, "folder" to ""))
+      }
+    }
+
+    OnActivityResult { _, payload ->
+      if (payload.requestCode != FOLDER_REQUEST) return@OnActivityResult
+      val promise = folderPromise ?: return@OnActivityResult
+      folderPromise = null
+      val uri = payload.data?.data
+      if (payload.resultCode != Activity.RESULT_OK || uri == null) {
+        promise.resolve(mapOf("ok" to false, "folder" to ""))
+        return@OnActivityResult
+      }
+      try {
+        context.contentResolver.takePersistableUriPermission(
+          uri,
+          Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+        )
+      } catch (e: Exception) {
+        Log.w(PhoneActions.TAG, "folder permission: $e")
+      }
+      FilesStore(context).tree = uri
+      promise.resolve(mapOf("ok" to true, "folder" to FilesStore(context).folderName))
+    }
+  }
+
+  companion object {
+    private const val FOLDER_REQUEST = 7421
   }
 }

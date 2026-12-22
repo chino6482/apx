@@ -10,6 +10,9 @@
   <uses-permission android:name="android.permission.WAKE_LOCK" />
   <!-- Comandos del teléfono: fijar una alarma (permiso normal, no peligroso). La ubicación y la cámara ya las pide la app. -->
   <uses-permission android:name="android.permission.SET_ALARM" />
+  <!-- Recordatorios que suenan a la hora aunque la app esté cerrada o el teléfono se haya reiniciado. -->
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
   <!-- Android 11+ solo deja ver las apps de esta lista al abrirlas por nombre. -->
   <queries>
     <package android:name="com.whatsapp" />
@@ -50,6 +53,30 @@
       android:name="dev.apx.voice.VoiceService"
       android:exported="false"
       android:foregroundServiceType="microphone" />
+    <!-- La pantalla: leerla, tocar por nombre, escribir y desplazar, solo cuando un comando lo pide. -->
+    <service
+      android:name="dev.apx.voice.commands.JecAccessService"
+      android:exported="true"
+      android:label="@string/jec_access_label"
+      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+      <intent-filter>
+        <action android:name="android.accessibilityservice.AccessibilityService" />
+      </intent-filter>
+      <meta-data
+        android:name="android.accessibilityservice"
+        android:resource="@xml/jec_access" />
+    </service>
+    <receiver
+      android:name="dev.apx.voice.commands.ReminderReceiver"
+      android:exported="false" />
+    <receiver
+      android:name="dev.apx.voice.commands.JecBootReceiver"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+      </intent-filter>
+    </receiver>
     <activity
       android:name="dev.apx.voice.CallActivity"
       android:exported="false"

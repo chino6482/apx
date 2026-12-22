@@ -2,8 +2,8 @@
 // Android only). El interruptor general, la lista de lo que entiende y una caja para probar un comando escrito a mano
 // y ver qué hace de verdad. See src/commands/native.ts.
 import { useCallback, useEffect, useState } from "react";
-import { Text, TextInput, View } from "react-native";
-import { type CommandTest, type CommandsConfig, commandsNative } from "../commands/native";
+import { AppState, Text, TextInput, View } from "react-native";
+import { type AgentStatus, type CommandTest, type CommandsConfig, commandsNative } from "../commands/native";
 import { t } from "../i18n";
 import { Button, Card, GroupLabel, IconTile, ListGroup, ListRow, Screen, SubHeader, Toggle, useType } from "../ui/kit";
 import { makeStyles, useTheme } from "../ui/theme";
@@ -13,6 +13,7 @@ export function CommandsPage({ back }: { back: () => void }) {
   const theme = useTheme();
   const s = useStyles();
   const [cfg, setCfg] = useState<CommandsConfig | null>(null);
+  const [status, setStatus] = useState<AgentStatus | null>(null);
   const [typed, setTyped] = useState("");
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<{ text: string; test: CommandTest } | null>(null);
@@ -22,15 +23,31 @@ export function CommandsPage({ back }: { back: () => void }) {
       .config()
       .then(setCfg)
       .catch(() => undefined);
+    commandsNative
+      .agentStatus()
+      .then(setStatus)
+      .catch(() => undefined);
   }, []);
 
   useEffect(() => {
     read();
+    // Al volver de Ajustes (accesibilidad, alarmas) se lee otra vez si quedó activada.
+    const sub = AppState.addEventListener("change", (next) => {
+      if (next === "active") read();
+    });
+    return () => sub.remove();
   }, [read]);
 
   const toggle = (on: boolean) => {
     setCfg((c) => (c ? { ...c, enabled: on } : c));
     commandsNative.save({ enabled: on }).catch(() => undefined);
+  };
+
+  const pick = () => {
+    commandsNative
+      .pickFolder()
+      .then(() => read())
+      .catch(() => undefined);
   };
 
   const runTest = () => {
@@ -73,6 +90,43 @@ export function CommandsPage({ back }: { back: () => void }) {
               chevron={false}
             />
           </ListGroup>
+
+          <GroupLabel label={t("commandsOnPhone")} />
+          <Card style={s.field}>
+            <Text style={type.meta}>{t("commandsAccessibility")}</Text>
+            <Text style={s.examples}>
+              {status?.accessibility ? t("commandsAccessibilityOn") : t("commandsAccessibilityOff")}
+            </Text>
+            {status && !status.accessibility ? (
+              <Button
+                label={t("commandsAccessibilityEnable")}
+                icon="Settings"
+                style={{ alignSelf: "stretch" }}
+                onPress={() => {
+                  commandsNative.openAccessibilitySettings().catch(() => undefined);
+                }}
+              />
+            ) : null}
+            <Text style={type.meta}>{t("commandsFolder")}</Text>
+            <Text style={s.examples}>
+              {status?.folder ? t("commandsFolderOn", { folder: status.folder }) : t("commandsFolderNone")}
+            </Text>
+            <Button label={t("commandsFolderPick")} icon="Folder" style={{ alignSelf: "stretch" }} onPress={pick} />
+            {status && !status.exactAlarms ? (
+              <>
+                <Text style={[type.meta, { color: theme.tones.danger.fg }]}>{t("commandsExactOff")}</Text>
+                <Button
+                  label={t("commandsExactAllow")}
+                  icon="Bell"
+                  style={{ alignSelf: "stretch" }}
+                  onPress={() => {
+                    commandsNative.openExactAlarmSettings().catch(() => undefined);
+                  }}
+                />
+              </>
+            ) : null}
+            <Text style={type.meta}>{t("commandsKept", { r: status?.reminders ?? 0, n: status?.notes ?? 0 })}</Text>
+          </Card>
 
           <GroupLabel label={t("commandsListTitle")} />
           <Card style={s.field}>

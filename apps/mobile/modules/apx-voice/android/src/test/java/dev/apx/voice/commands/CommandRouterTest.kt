@@ -104,4 +104,56 @@ class CommandRouterTest {
     assertTrue(CommandRouter.describe(parse("abre WhatsApp")!!).contains("WhatsApp"))
     assertEquals("Alarma a las 7:00", CommandRouter.describe(parse("alarma a las 7")!!))
   }
+
+  private fun at(hour: Int, minute: Int, day: Int = 20): Long = Calendar.getInstance().apply {
+    set(2026, Calendar.DECEMBER, day, hour, minute, 0)
+    set(Calendar.MILLISECOND, 0)
+  }.timeInMillis
+
+  @Test fun remindersWithTheTextAndWhen() {
+    assertEquals(PhoneCommand.Remind("llamar a juan", at(17, 0)), parse("recuérdame a las 5 llamar a Juan"))
+    assertEquals(PhoneCommand.Remind("llamar a juan", at(17, 0)), parse("Oye JecAgent, recuérdame que llamar a Juan a las 5"))
+    assertEquals(PhoneCommand.Remind("sacar la basura", at(10, 25)), parse("recuérdame en 20 minutos sacar la basura"))
+    assertEquals(PhoneCommand.Remind("sacar la basura", at(10, 35)), parse("recuérdame en media hora sacar la basura"))
+    assertEquals(PhoneCommand.Remind("pagar el internet", at(21, 0)), parse("recuérdame a las 9 de la noche pagar el internet"))
+    assertEquals(PhoneCommand.Remind("pagar el internet", at(19, 30)), parse("recuérdame a las 7 y media de la tarde pagar el internet"))
+    assertEquals(PhoneCommand.Remind("llamar al cliente", at(9, 0, day = 21)), parse("recuérdame mañana a las 9 llamar al cliente"))
+    assertEquals(PhoneCommand.Remind("llamar al cliente", at(8, 0, day = 21)), parse("recuérdame a las 8 de la mañana llamar al cliente"))
+    assertNull(parse("recuérdame a las 5"))
+    assertNull(parse("recuérdame"))
+  }
+
+  @Test fun notes() {
+    assertEquals(PhoneCommand.AddNote("el cliente paga el viernes"), parse("anota que el cliente paga el viernes"))
+    assertEquals(PhoneCommand.AddNote("llamar al proveedor"), parse("toma nota: llamar al proveedor"))
+    assertEquals(PhoneCommand.AddNote("pasear al perro"), parse("toma nota de pasear al perro"))
+    assertEquals(PhoneCommand.AddNote("comprar cable tipo c"), parse("agrega a mis notas comprar cable tipo C"))
+    assertEquals(PhoneCommand.ReadNotes, parse("léeme las notas"))
+    assertEquals(PhoneCommand.ReadNotes, parse("¿qué notas tengo?"))
+    assertEquals(PhoneCommand.DeleteLastNote, parse("borra la última nota"))
+  }
+
+  @Test fun screenCommands() {
+    assertEquals(PhoneCommand.ReadScreen, parse("¿qué hay en la pantalla?"))
+    assertEquals(PhoneCommand.ReadScreen, parse("léeme la pantalla"))
+    assertEquals(PhoneCommand.Tap("enviar"), parse("toca Enviar"))
+    assertEquals(PhoneCommand.Tap("aceptar"), parse("haz clic en Aceptar"))
+    assertEquals(PhoneCommand.Tap("buscador"), parse("presiona el buscador"))
+    assertEquals(PhoneCommand.TypeText("hola mundo"), parse("escribe hola mundo"))
+    assertEquals(PhoneCommand.ScrollScreen(true), parse("baja la pantalla"))
+    assertEquals(PhoneCommand.ScrollScreen(false), parse("desliza hacia arriba"))
+    assertEquals(PhoneCommand.GoBack, parse("vuelve atrás"))
+    assertEquals(PhoneCommand.GoHome, parse("ve a inicio"))
+    assertNull(parse("escribe a Pino que revise los mensajes"))
+    assertNull(parse("toca"))
+  }
+
+  @Test fun filesInTheChosenFolder() {
+    assertEquals(PhoneCommand.ListFiles, parse("¿qué archivos tengo?"))
+    assertEquals(PhoneCommand.ReadFile("clientes"), parse("lee el archivo clientes"))
+    assertEquals(PhoneCommand.ReadFile("notas de hoy"), parse("léeme el archivo notas de hoy"))
+    assertEquals(PhoneCommand.SaveFile("notas", "hola mundo"), parse("crea el archivo notas con hola mundo"))
+    assertEquals(PhoneCommand.SaveFile("pendientes", "llamar a juan"), parse("guarda el archivo pendientes con llamar a Juan"))
+    assertNull(parse("crea un archivo con el texto hola"))
+  }
 }

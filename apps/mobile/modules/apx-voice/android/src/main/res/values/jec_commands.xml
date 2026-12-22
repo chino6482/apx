@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="jec_access_label">JecAgent</string>
+  <string name="jec_access_desc">Deja que JecAgent lea la pantalla, toque lo que le nombras, escriba y se desplace cuando se lo pides por voz o desde Comandos del teléfono. Solo actúa cuando se lo pides; no toca nada por su cuenta.</string>
+</resources>
