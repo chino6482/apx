@@ -40,6 +40,20 @@ class VoiceService : Service() {
   private var lastCheck = 0L
   private val starts = VoiceStartGate()
   private var pending: VoiceStartGate.Ticket? = null
+  /**
+   * Cada pocos segundos: si debe estar escuchando y el micrófono se le perdió (lo tomó otra app, una llamada, el
+   * reconocedor de Google al terminar), levanta el oído otra vez. Antes había que apagar y encender el interruptor.
+   */
+  private val keeper = object : Runnable {
+    override fun run() {
+      if (settings.wake && call == null && fast == null && pending == null && wake?.running() != true) {
+        Log.i(TAG, "wake keeper: relistening")
+        listen()
+      }
+      main.postDelayed(this, 4000)
+    }
+  }
+
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -48,6 +62,7 @@ class VoiceService : Service() {
     settings = Settings(this)
     channels()
     current = this
+    main.postDelayed(keeper, 4000)
   }
 
   override fun onDestroy() {
@@ -160,6 +175,7 @@ class VoiceService : Service() {
           if (!LocalStt.loading) LocalStt.ensure(this@VoiceService)
           return@execute
         }
+        // La gramatica de solo nombres no aporta con el modelo chico (devuelve ): va el texto normal.
         val text = LocalStt.textOfWav(clip)
         val jec = JecWake.matches(text)
         val denied = JecWake.denied(text)

@@ -214,6 +214,102 @@ class JecAccessService : AccessibilityService() {
     return edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
   }
 
+  /**
+   * "busca a mamá": en la app de chat abierta abre el buscador (la lupa), escribe el nombre y toca el resultado
+   * para entrar a la conversación. Si la app quedó con el buscador abierto de antes, escribe ahí mismo; si quedó
+   * dentro de un chat, vuelve atrás y busca. Llama done(true) si el toque al resultado salió. Hilo principal.
+   */
+  fun findChat(who: String, done: (Boolean) -> Unit) {
+    val main = Handler(Looper.getMainLooper())
+    val pk = rootInActiveWindow?.packageName?.toString().orEmpty()
+    if (pk !in CHAT_PACKAGES) {
+      done(false)
+      return
+    }
+    if (searchField() != null) {
+      Log.i(TAG, "findChat: el buscador ya estaba abierto para «$who»")
+      typeAndPick(who, main, done)
+      return
+    }
+    val opened = tap("buscar") || tap("search")
+    Log.i(TAG, "findChat: buscador=$opened para «$who»")
+    if (opened) {
+      main.postDelayed({ typeAndPick(who, main, done) }, 900)
+      return
+    }
+    // Está dentro de una conversación (o en otra pestaña): atrás y se intenta la lupa otra vez.
+    global(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+    main.postDelayed({
+      val again = tap("buscar") || tap("search")
+      Log.i(TAG, "findChat: atrás y buscador=$again")
+      if (again) main.postDelayed({ typeAndPick(who, main, done) }, 900) else done(false)
+    }, 900)
+  }
+
+  /** El campo del buscador de la app de chat, si está abierto (no es la caja de escribir un mensaje). */
+  private fun searchField(): AccessibilityNodeInfo? {
+    val nodes = allNodes().filter { it.isVisibleToUser }
+    return nodes.firstOrNull {
+      (it.isEditable || it.className?.toString().orEmpty().contains("EditText")) &&
+        !label(it).contains("mensaje") && !label(it).contains("escribe")
+    }
+  }
+
+  private fun typeAndPick(who: String, main: Handler, done: (Boolean) -> Unit) {
+    val typed = typeText(who)
+    Log.i(TAG, "findChat: escrito=$typed")
+    // Los resultados de la búsqueda tardan un momento en pintarse: se mira varias veces antes de rendirse.
+    pollChatResult(who, 8, main, done)
+  }
+
+
+  private fun pollChatResult(who: String, tries: Int, main: Handler, done: (Boolean) -> Unit) {
+    main.postDelayed({
+      val hit = chatResult(who)
+      if (hit == null) {
+        if (tries > 0) {
+          pollChatResult(who, tries - 1, main, done)
+          return@postDelayed
+        }
+        Log.i(TAG, "findChat: resultado=false")
+        done(false)
+        return@postDelayed
+      }
+      Log.i(TAG, "findChat: resultado=true ${hit.text ?: hit.contentDescription}")
+      var target: AccessibilityNodeInfo? = hit
+      var hops = 0
+      while (target != null && !target.isClickable && hops < 5) {
+        target = target.parent
+        hops++
+      }
+      var clicked = target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false
+      if (!clicked) {
+        val r = Rect()
+        hit.getBoundsInScreen(r)
+        if (r.width() > 0 && r.height() > 0) {
+          val pa = Path()
+          pa.moveTo(r.exactCenterX(), r.exactCenterY())
+          clicked = gesture(pa, 60L)
+        }
+      }
+      Log.i(TAG, "findChat: toque=$clicked")
+      done(clicked)
+    }, 700)
+  }
+
+
+  /** La fila del resultado con ese nombre: el texto del contacto, nunca el campo de búsqueda. */
+  private fun chatResult(who: String): AccessibilityNodeInfo? {
+    val q = JecWake.plain(who)
+    if (q.isEmpty()) return null
+    val rows = allNodes().filter {
+      it.isVisibleToUser && !it.isEditable && !it.className?.toString().orEmpty().contains("EditText")
+    }
+    rows.firstOrNull { label(it) == q && tappable(it) }?.let { return it }
+    rows.firstOrNull { label(it) == q }?.let { return it }
+    return rows.firstOrNull { label(it).startsWith(q) && tappable(it) }
+  }
+
   fun scroll(down: Boolean): Boolean {
     val scrollable = allNodes().firstOrNull { it.isScrollable && it.isVisibleToUser }
     if (scrollable != null) {

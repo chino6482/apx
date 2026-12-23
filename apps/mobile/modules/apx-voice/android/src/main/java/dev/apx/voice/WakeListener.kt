@@ -39,7 +39,7 @@ class WakeListener(private val onClip: (ByteArray, Int) -> Unit) {
     var rec: AudioRecord? = null
     try {
       // A recorder just released can hold the microphone a moment longer.
-      for (attempt in 0 until 10) {
+      for (attempt in 0 until 20) {
         if (!running) return
         rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO,
           AudioFormat.ENCODING_PCM_16BIT, max(minBuf * 2, RATE))
@@ -49,7 +49,7 @@ class WakeListener(private val onClip: (ByteArray, Int) -> Unit) {
         }
         rec.release()
         rec = null
-        Thread.sleep(150)
+        Thread.sleep(250)
       }
       val r = rec ?: return
       val chunk = RATE / 50 // 20 ms
@@ -105,7 +105,7 @@ class WakeListener(private val onClip: (ByteArray, Int) -> Unit) {
             val clip = speech.toByteArray()
             speech.reset()
             inSpeech = false
-            if (speechMs in 500..2600) {
+            if (speechMs in 300..2600) {
               try { onClip(wav(clip), speechMs) } catch (e: Exception) { Log.w(TAG, "clip: $e") }
             }
             speechMs = 0
@@ -132,8 +132,8 @@ class WakeListener(private val onClip: (ByteArray, Int) -> Unit) {
     private const val MAX_THRESHOLD = 5000.0
     private const val MARGIN = 55.0
     private const val LEAD_MS = 300
-    private const val MIN_MS = 350
-    private const val SILENCE_MS = 450
+    private const val MIN_MS = 300
+    private const val SILENCE_MS = 380
     private const val MAX_MS = 1800
 
     fun bytes(src: ShortArray, n: Int): ByteArray {

@@ -37,8 +37,13 @@ object CommandReplies {
     }
   }
 
+  /** Hasta cuándo debería estar sonando la última respuesta (así el oído no se oye a sí mismo). */
+  @Volatile private var speakingUntil = 0L
+  fun speaking(): Boolean = android.os.SystemClock.uptimeMillis() < speakingUntil
+
   fun speak(context: Context, reply: String) {
     try {
+      speakingUntil = android.os.SystemClock.uptimeMillis() + 700L + reply.length * 120L
       val main = Handler(Looper.getMainLooper())
       // A moment after the call ends, so its audio line is back to normal before the phone's own voice speaks.
       main.postDelayed({

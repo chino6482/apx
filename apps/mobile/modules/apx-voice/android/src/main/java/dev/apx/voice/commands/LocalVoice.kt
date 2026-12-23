@@ -52,14 +52,30 @@ object LocalVoice {
       // Sigue con otra cosa: lo que estaba esperando se descarta.
       PendingAction(context).clear()
     }
-    val command = CommandRouter.parse(clean) ?: return false
+    val parsed = CommandRouter.parse(clean) ?: return false
+    val command = inOpenChat(clean, parsed)
     Log.i(PhoneActions.TAG, "voice command: ${JecWake.plain(clean)} -> ${CommandRouter.describe(command)}")
     runAndSay(context, clean, command)
     return true
   }
 
+  /**
+   * "busca a mamá" con WhatsApp (o Business, o Telegram) abierto en la pantalla busca dentro de la app y abre la
+   * conversación, no en el marcador: es lo que Jose espera cuando ya está en el chat. "llama a mamá" y "el número de
+   * mamá" siguen yendo al marcador.
+   */
+  private fun inOpenChat(clean: String, c: PhoneCommand): PhoneCommand {
+    val d = c as? PhoneCommand.Dial ?: return c
+    if (d.number != null) return c
+    val pk = JecAccessService.currentPackage ?: return c
+    if (pk !in JecAccessService.CHAT_PACKAGES) return c
+    val first = JecWake.plain(clean).split(" ").firstOrNull()
+    if (first !in setOf("busca", "buscame", "buscar", "buscalo", "buscala", "encuentra", "encuentrame")) return c
+    return PhoneCommand.SearchChat(d.who, null)
+  }
+
   private fun runAndSay(context: Context, clean: String, command: PhoneCommand) {
-    val slow = command is PhoneCommand.AgentTask || command is PhoneCommand.Vision
+    val slow = command is PhoneCommand.AgentTask || command is PhoneCommand.Vision || command is PhoneCommand.SearchChat
     if (slow) busy = true
     PhoneActions(context).run(command) { out ->
       if (slow) busy = false

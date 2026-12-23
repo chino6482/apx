@@ -14,6 +14,7 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
+import dev.apx.voice.commands.CommandReplies
 import dev.apx.voice.commands.LocalVoice
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -46,6 +47,9 @@ class FastCall(
   private var idleSince = 0L
   private var everHeard = false
   private var nudged = false
+
+  /** Volver a escuchar cuando la voz del teléfono ya se calló. */
+  private val rehear = Runnable { if (!ended) listen() }
 
   private val audible = object : Runnable {
     override fun run() {
@@ -139,6 +143,13 @@ class FastCall(
 
   private fun listen() {
     if (ended) return
+    // La voz del teléfono todavía está sonando (el saludo o la respuesta de un comando): se espera a que termine. Si
+    // no, el micrófono oye al propio teléfono y le contesta su propia frase.
+    if (LocalVoice.busy || OfflineVoice.speaking() || CommandReplies.speaking() || VoiceState.audible()) {
+      main.removeCallbacks(rehear)
+      main.postDelayed(rehear, 300)
+      return
+    }
     if (idleSince == 0L) idleSince = SystemClock.uptimeMillis()
     // 1. Con internet, el oído de Google: entiende el español mucho mejor que el modelo chico offline.
     // 2. Sin internet (o si Google falla a mitad), el oído offline de Vosk. Si el modelo aún no está, Google igual.

@@ -114,6 +114,8 @@ sealed class PhoneCommand {
   data class TapAt(val x: Int, val y: Int) : PhoneCommand()
   /** Un encargo de varios pasos para el modo agente: "modo agente, abre WhatsApp y escríbele a mamá". */
   data class AgentTask(val objective: String) : PhoneCommand()
+  /** "busca a mamá en WhatsApp": abre el buscador de la app de chat y entra a la conversación. */
+  data class SearchChat(val who: String, val app: PhoneApp?) : PhoneCommand()
   /** "sube el volumen" (+1), "baja el volumen" (-1) o "volumen al 50" (direction 0, level 0..100). */
   data class Volume(val direction: Int, val level: Int?) : PhoneCommand()
   /** "silencia el teléfono" (0), "modo vibrador" (1), "quita el silencio" (2): like AudioManager's ringer modes. */
@@ -232,6 +234,9 @@ object CommandRouter {
   fun parse(text: String, now: Calendar = Calendar.getInstance()): PhoneCommand? {
     val words = clean(text).split(" ").filter { it.isNotEmpty() }
     if (words.isEmpty()) return null
+    // Lo que se pide por voz para escribir o buscar en WhatsApp ("abre WhatsApp y busca a mamá") es un encargo
+    // del modo agente, no una cadena de comandos sueltos.
+    chatTask(words)?.let { return it }
     return parseChain(words, now, 2)
   }
 
@@ -405,6 +410,7 @@ object CommandRouter {
     is PhoneCommand.Vision -> "Mirar la pantalla"
     is PhoneCommand.TapAt -> "Tocar en ${c.x}, ${c.y}"
     is PhoneCommand.AgentTask -> "Tarea: ${c.objective}"
+    is PhoneCommand.SearchChat -> "Buscar chat: ${c.who}"
     is PhoneCommand.ReplyChat -> "Responder en el chat: ${c.text}"
   }
 
@@ -834,6 +840,61 @@ object CommandRouter {
     listOf("tarea"), listOf("mision"),
   )
   private val AGENT_SKIP = setOf("de", "que", "esto", "en", "el", "telefono", "celular", "por", "favor", "para", "a")
+
+  // ---------------------------------------------------------------- encargos de chat dichos como se habla
+
+  private val CHAT_CONTEXT = setOf(
+    "whatsapp", "wasap", "guasap", "watsap", "whatsap", "whats", "whatsab", "wasab", "business", "busines", "telegram", "chat", "chats",
+  )
+  private val CHAT_SEND_LE = setOf(
+    "escribele", "escribile", "escribale", "escribeles", "mandale", "mandales", "mandele", "enviale", "enviales", "enviele", "dile", "digale",
+  )
+  private val CHAT_SEND_PLAIN = setOf("manda", "envia", "escribe", "mandar", "enviar")
+  private val CHAT_FIND = setOf("busca", "buscame", "buscar", "buscalo", "buscala", "encuentra", "encuentrame")
+  private val CHAT_WHO_NOISE = setOf(
+    "busca", "buscame", "buscar", "buscalo", "buscala", "encuentra", "encuentrame", "abre", "abrir", "entra", "entrar",
+    "a", "al", "el", "la", "los", "las", "un", "una", "en", "de", "del", "con", "por", "favor", "y", "e", "luego",
+    "chat", "chats", "whatsapp", "wasap", "guasap", "watsap", "whatsap", "whats", "wasab", "business", "busines",
+    "telegram", "conversacion", "mensaje",
+  )
+
+  private fun wordsToChatApp(words: List<String>): PhoneApp? = when {
+    words.any { it == "business" || it == "busines" } -> PhoneApp.WHATSAPP_BUSINESS
+    words.any { it == "telegram" } -> PhoneApp.TELEGRAM
+    words.any { it == "whatsapp" || it == "wasap" || it == "guasap" || it == "watsap" || it == "whatsap" || it == "whats" || it == "wasab" } -> PhoneApp.WHATSAPP
+    else -> null
+  }
+
+  /**
+   * Lo que Jose dice de verdad para escribir en WhatsApp: "abre WhatsApp Business y busca a mamá y escríbele hola",
+   * "escríbele a mamá que ya voy", "manda un mensaje a mamá por WhatsApp". Va entero al modo agente en vez de partirse
+   * en comandos sueltos (que abrían el marcador). Si solo pide buscar la conversación ("busca a mamá en WhatsApp") es
+   * SearchChat: buscar y abrir el chat, sin escribir nada. "escribe hola mundo", "lee el whatsapp" y "responde que…"
+   * siguen su camino de siempre.
+   */
+  private fun chatTask(words: List<String>): PhoneCommand? {
+    if (AGENT_LEADS.any { lead -> words.size > lead.size && words.subList(0, lead.size) == lead }) return null
+    val s = words.joinToString(" ")
+    if (s in CHAT_READ) return null
+    if (words.firstOrNull() in REPLY_VERBS) return null
+    if (words.firstOrNull() in setOf("lee", "leeme", "leer")) return null
+    // "dile a Pino que compre pan" es un recado para el superagente, no un mensaje de WhatsApp; "llama a Juan y
+    // dile que venga" es una llamada con un recado (va al modelo como siempre).
+    if (words.any { it == "pino" }) return null
+    if (words.firstOrNull() in setOf("llama", "llamale", "llamar", "llamalo")) return null
+    val ctx = words.any { it in CHAT_CONTEXT }
+    val sendLe = words.any { it in CHAT_SEND_LE }
+    val plain = words.firstOrNull() in CHAT_SEND_PLAIN
+    val sendPlain = plain && ctx
+    val sendMessage = plain && words.any { it == "mensaje" || it == "mensajito" }
+    val find = words.any { it in CHAT_FIND }
+    if (!(sendLe || sendPlain || sendMessage)) {
+      if (!(ctx && find)) return null
+      val who = words.filter { it !in CHAT_WHO_NOISE }.joinToString(" ").trim()
+      return if (who.isNotEmpty() && who.length <= 30) PhoneCommand.SearchChat(who, wordsToChatApp(words)) else PhoneCommand.AgentTask(s)
+    }
+    return PhoneCommand.AgentTask(s)
+  }
 
   /** "modo agente, abre WhatsApp y escríbele a mamá": el encargo entero, tal cual, para el bucle del modo agente. */
   private fun agentTask(words: List<String>): PhoneCommand? {

@@ -257,6 +257,26 @@ class CommandRouterTest {
     assertNull(parse("pon una notificación"))
   }
 
+  // Lo que Jose dice por voz cuando quiere escribir en WhatsApp: el encargo entero va al modo agente (varios pasos)
+  // y "busca a mamá en WhatsApp" solo abre la conversación adentro de la app, sin escribir.
+  @Test fun chatRequestsInPlainSpeech() {
+    assertTrue(parse("abre whatsapp business y busca a mama y escribele hola mama") is PhoneCommand.AgentTask)
+    assertTrue((parse("abre whatsapp business y busca a mama y escribele hola mama") as PhoneCommand.AgentTask).objective.contains("escribele"))
+    assertTrue(parse("escribele a mama que ya voy") is PhoneCommand.AgentTask)
+    assertTrue(parse("dile a mama que voy en camino") is PhoneCommand.AgentTask)
+    assertTrue(parse("manda un mensaje a mama por whatsapp") is PhoneCommand.AgentTask)
+    assertTrue(parse("abre whatsapp y escribele a mama hola") is PhoneCommand.AgentTask)
+    assertEquals(PhoneCommand.SearchChat("mama", PhoneApp.WHATSAPP_BUSINESS), parse("en whatsapp business busca a mama"))
+    assertEquals(PhoneCommand.SearchChat("mama", PhoneApp.WHATSAPP_BUSINESS), parse("abre whatsapp business y busca a mama"))
+    assertEquals(PhoneCommand.SearchChat("mama", PhoneApp.WHATSAPP), parse("abre whatsapp y busca a mama"))
+    assertEquals(PhoneCommand.SearchChat("mama", null), parse("busca en el chat a mama"))
+    assertEquals(PhoneCommand.Dial("mama", null), parse("busca a mama"))
+    assertEquals(PhoneCommand.Dial("mama", null), parse("llama a mama"))
+    assertEquals(PhoneCommand.TypeText("hola mundo"), parse("escribe hola mundo"))
+    assertEquals(PhoneCommand.ReadChat, parse("lee el whatsapp"))
+    assertNull(parse("abre contactos y busca a mama")?.let { if (it is PhoneCommand.SearchChat) it else null })
+  }
+
   @Test fun readAndReplyInTheOpenChat() {
     assertEquals(PhoneCommand.ReadChat, parse("lee el whatsapp"))
     assertEquals(PhoneCommand.ReadChat, parse("léeme el chat"))
@@ -317,7 +337,7 @@ class CommandRouterTest {
       parse("abre contactos y busca a mama"),
     )
     // Lo que no es un contacto sigue yendo al modelo.
-    assertNull(parse("busca el chat de jesus"))
+    assertEquals(PhoneCommand.SearchChat("jesus", null), parse("busca el chat de jesus"))
     assertNull(parse("dime un chiste"))
   }
 

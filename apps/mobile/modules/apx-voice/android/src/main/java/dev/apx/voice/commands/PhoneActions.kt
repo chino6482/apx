@@ -63,6 +63,7 @@ class PhoneActions(private val context: Context) {
       is PhoneCommand.Vision -> Handler(Looper.getMainLooper()).post { ScreenVision.see(context, command.question) { done(it) } }
       is PhoneCommand.TapAt -> Handler(Looper.getMainLooper()).post { done(tapAtNow(command)) }
       is PhoneCommand.AgentTask -> Handler(Looper.getMainLooper()).post { PhoneAgent.run(context, command.objective) { done(it) } }
+      is PhoneCommand.SearchChat -> Handler(Looper.getMainLooper()).post { searchChat(command, done) }
       else -> done(runNow(command))
     }
   }
@@ -95,6 +96,7 @@ class PhoneActions(private val context: Context) {
     is PhoneCommand.TapAt -> tapAtNow(command)
     is PhoneCommand.Vision -> Outcome(false, "Mirar la pantalla va por su cuenta.")
     is PhoneCommand.AgentTask -> Outcome(false, "La tarea va por su cuenta.")
+    is PhoneCommand.SearchChat -> Outcome(false, "Buscar el chat va por su cuenta.")
     is PhoneCommand.ReadScreen, is PhoneCommand.Tap, is PhoneCommand.TypeText, is PhoneCommand.ScrollScreen,
     PhoneCommand.GoBack, PhoneCommand.GoHome -> access(command)
   }
@@ -715,6 +717,30 @@ class PhoneActions(private val context: Context) {
       )
     }
   }
+
+  /**
+   * "busca a mamá en WhatsApp": si no hay un chat abierto abre la app pedida (o WhatsApp) y después busca la
+   * conversación adentro con accesibilidad (lupa, nombre, tocar el resultado). No escribe ni manda nada.
+   */
+  private fun searchChat(c: PhoneCommand.SearchChat, done: (Outcome) -> Unit) {
+    val main = Handler(Looper.getMainLooper())
+    val svc = JecAccessService.instance ?: return done(noAccessibility())
+    val pk = JecAccessService.currentPackage
+    fun look() {
+      svc.findChat(c.who) { ok -> done(searchChatOutcome(c, ok)) }
+    }
+    if (pk in JecAccessService.CHAT_PACKAGES) {
+      look()
+      return
+    }
+    val out = openApp(c.app ?: PhoneApp.WHATSAPP)
+    if (!out.ok) return done(out)
+    main.postDelayed({ look() }, 2200)
+  }
+
+  private fun searchChatOutcome(c: PhoneCommand.SearchChat, ok: Boolean): Outcome =
+    if (ok) Outcome(true, "Listo, abrí el chat de ${c.who}.")
+    else Outcome(false, "Abrí la app pero no encontré el chat de ${c.who}. ¿Lo busco y te digo qué toco?")
 
   private fun tapAtNow(c: PhoneCommand.TapAt): Outcome {
     val svc = JecAccessService.instance ?: return noAccessibility()

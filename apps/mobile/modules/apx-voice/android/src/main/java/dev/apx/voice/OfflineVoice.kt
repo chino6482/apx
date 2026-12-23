@@ -142,6 +142,9 @@ object OfflineVoice {
   }
 
   /** Corta lo que esté sonando o por sonar; no llama a [speak]'s done. */
+  /** ¿Está sonando la voz de la app ahora (o hasta hace un instante)? El oído espera a que termine. */
+  fun speaking(): Boolean = android.os.SystemClock.uptimeMillis() < playingUntil
+
   fun stop() {
     current = ++seq
     onDone = null
@@ -152,6 +155,7 @@ object OfflineVoice {
 
   private var seq = 0
   private var current = 0
+  @Volatile private var playingUntil = 0L
   private var onDone: (() -> Unit)? = null
   private var track: AudioTrack? = null
   private val finish = Runnable { finishPlayback() }
@@ -175,6 +179,7 @@ object OfflineVoice {
       made.write(pcm, 0, pcm.size)
       track = made
       made.play()
+      playingUntil = android.os.SystemClock.uptimeMillis() + ms + 350
       main.postDelayed(finish, ms + 300)
     } catch (e: Throwable) {
       Log.w(TAG, "offline voice play: ${e.javaClass.simpleName}: ${e.message}")
@@ -183,6 +188,7 @@ object OfflineVoice {
   }
 
   private fun cancelTrack() {
+    playingUntil = 0L
     main.removeCallbacks(finish)
     val t = track
     track = null
