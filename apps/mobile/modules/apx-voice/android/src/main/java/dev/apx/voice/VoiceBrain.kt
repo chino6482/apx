@@ -16,16 +16,49 @@ import java.util.Locale
  * El modelo que la app ya tiene guardado para "Respuestas JEC" (DeepSeek o Gemini, su clave y su modelo), en las
  * mismas preferencias privadas que usa el respondedor. La clave solo se usa aquí, en la llamada al proveedor.
  */
-class VoiceModelStore(context: Context) {
+class VoiceModelStore(context: Context, eyes: Boolean = false) {
   private val prefs: SharedPreferences =
     context.applicationContext.getSharedPreferences("jec_responder", Context.MODE_PRIVATE)
 
-  val isGemini: Boolean = prefs.getString("provider", "deepseek") == "gemini"
-  val apiKey: String = prefs.getString("api_key", "").orEmpty().trim()
-  val model: String = prefs.getString("model", "").orEmpty().trim()
-    .ifBlank { if (isGemini) "gemini-2.5-flash" else "deepseek-chat" }
+  private val engineGemini: Boolean = prefs.getString("provider", "deepseek") == "gemini"
+  private val engineKey: String = prefs.getString("api_key", "").orEmpty().trim()
+  private val engineModel: String = prefs.getString("model", "").orEmpty().trim()
+
+  /**
+   * Con `eyes = true` es el modelo de los ojos (ver la pantalla): siempre Gemini, con su propia clave guardada en
+   * "Comandos del teléfono" (o la del motor si el motor ya es Gemini). Así el respondedor de WhatsApp sigue con su
+   * motor de siempre.
+   */
+  val isGemini: Boolean = if (eyes) true else engineGemini
+  val apiKey: String = if (eyes) {
+    prefs.getString(VISION_KEY, "").orEmpty().trim().ifEmpty { if (engineGemini) engineKey else "" }
+  } else {
+    engineKey
+  }
+  val model: String = if (eyes) {
+    engineModel.takeIf { engineGemini && it.startsWith("gemini") } ?: VISION_MODEL
+  } else {
+    engineModel.ifBlank { if (engineGemini) "gemini-2.5-flash" else "deepseek-chat" }
+  }
 
   fun hasKey(): Boolean = apiKey.isNotEmpty()
+
+  companion object {
+    /** Clave aparte para los ojos (captura de pantalla + Gemini), en las mismas preferencias privadas de la app. */
+    const val VISION_KEY = "vision_gemini_key"
+    const val VISION_MODEL = "gemini-3.5-flash-lite"
+    /** Si el primero no está o está saturado (404/429/503), se prueba el siguiente. */
+    val VISION_FALLBACK = listOf("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.5-flash", "gemini-3-flash-preview")
+
+    fun eyes(context: Context): VoiceModelStore = VoiceModelStore(context, eyes = true)
+
+    fun saveVisionKey(context: Context, key: String) {
+      val k = key.trim()
+      if (k.isEmpty()) return
+      context.applicationContext.getSharedPreferences("jec_responder", Context.MODE_PRIVATE)
+        .edit().putString(VISION_KEY, k).apply()
+    }
+  }
 }
 
 /**
@@ -55,7 +88,7 @@ object VoiceBrain {
 
       REGLA DE ORO: tú contestas. No eres un portero que le pasa todo a Pino: ante cualquier saludo, charla, pregunta o pedido, respóndele tú directo, con tus palabras. PINO: es la excepción, no lo normal.
 
-      El teléfono, por su cuenta y antes que tú, atiende los comandos: abrir apps (WhatsApp, cámara, ajustes…), linterna, foto (abrir la cámara), cerrar una app, batería, hora y fecha, alarma, temporizador, recordatorios, notas, llamar o abrir el marcador con un número o un contacto, buscar un contacto por nombre, subir y bajar el volumen, silenciar, vibrador, modo avión, leer notificaciones, leer la pantalla, tocar, escribir, desplazar, atrás e inicio, leer y responder el chat abierto de WhatsApp o Telegram, la agenda del calendario, la ubicación y los archivos de su carpeta. Cuando el pedido es uno de esos comandos, el teléfono lo ejecuta y contesta él mismo: ese pedido NO te llega a ti.
+      El teléfono, por su cuenta y antes que tú, atiende los comandos: abrir apps (WhatsApp, cámara, ajustes…), linterna, foto (abrir la cámara), cerrar una app, batería, hora y fecha, alarma, temporizador, recordatorios, notas, llamar o abrir el marcador con un número o un contacto, buscar un contacto por nombre, subir y bajar el volumen, silenciar, vibrador, modo avión, leer notificaciones, leer la pantalla, mirar la pantalla con visi\u00f3n (una captura + Gemini), tareas de varios pasos en modo agente, tocar por coordenadas, escribir, desplazar, atrás e inicio, leer y responder el chat abierto de WhatsApp o Telegram, la agenda del calendario, la ubicación y los archivos de su carpeta. Cuando el pedido es uno de esos comandos, el teléfono lo ejecuta y contesta él mismo: ese pedido NO te llega a ti.
 
       LO QUE TE LLEGA A TI NO SE EJECUTÓ. Tú no tienes manos en el teléfono: no puedes abrir, cerrar, encender, escribir, buscar ni llamar. NUNCA digas "listo", "ya lo hice", "ya te lo abrí", "ya te la encendí" ni "déjame intentarlo otra vez" para algo del teléfono: sería mentira. Si te piden una acción del teléfono, dilo corto y honesto ("Eso no lo pude hacer") y, si sabes la frase que sí funciona, dale a Jose el comando exacto para decirlo: por ejemplo "prende la linterna", "apaga la linterna", "abre contactos", "busca a mamá", "llama a mamá", "abre WhatsApp", "cierra WhatsApp", "prende la linterna" o "cuelga".
 
@@ -129,6 +162,66 @@ object VoiceBrain {
       if (parts != null) for (i in 0 until parts.length()) append(parts.optJSONObject(i)?.optString("text").orEmpty())
     }
     return clean(text)
+  }
+
+  /** Una llamada al modelo sin recortes de formato: texto libre o JSON y, si se pasa, una imagen (solo Gemini). */
+  fun askRaw(store: VoiceModelStore, system: String, user: String, imageBase64: String? = null, maxTokens: Int = 400): Reply {
+    if (store.apiKey.isEmpty()) return Reply(false, error = "sin clave")
+    return try {
+      if (store.isGemini) {
+        val parts = JSONArray().put(JSONObject().put("text", user))
+        if (!imageBase64.isNullOrEmpty()) {
+          parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", imageBase64)))
+        }
+        val body = JSONObject()
+          .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
+          .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
+          .put("generationConfig", JSONObject().put("temperature", TEMPERATURE).put("maxOutputTokens", maxTokens))
+        // El modelo pedido primero; si no está o está saturado, los de respaldo de Gemini.
+        val models = (listOf(store.model) + VoiceModelStore.VISION_FALLBACK).distinct()
+        var answer = 500 to ""
+        for (m in models) {
+          answer = post("$GEMINI_URL/$m:generateContent?key=${store.apiKey}", body, emptyMap())
+          if (answer.first in 200..299) break
+          Log.w(TAG, "raw model $m HTTP ${answer.first}")
+          if (answer.first !in listOf(404, 429, 503)) break
+        }
+        if (answer.first !in 200..299) return Reply(false, error = "HTTP ${answer.first}")
+        val ps = JSONObject(answer.second).optJSONArray("candidates")?.optJSONObject(0)
+          ?.optJSONObject("content")?.optJSONArray("parts")
+        val text = buildString { if (ps != null) for (i in 0 until ps.length()) append(ps.optJSONObject(i)?.optString("text").orEmpty()) }
+        unwrap(text)
+      } else {
+        val messages = JSONArray()
+          .put(JSONObject().put("role", "system").put("content", system))
+          .put(JSONObject().put("role", "user").put("content", user))
+        val body = JSONObject().put("model", store.model).put("messages", messages)
+          .put("temperature", TEMPERATURE).put("max_tokens", maxTokens).put("stream", false)
+        val answer = post(DEEPSEEK_URL, body, mapOf("Authorization" to "Bearer ${store.apiKey}"))
+        if (answer.first !in 200..299) return Reply(false, error = "HTTP ${answer.first}")
+        val content = JSONObject(answer.second).optJSONArray("choices")?.optJSONObject(0)
+          ?.optJSONObject("message")?.optString("content").orEmpty()
+        unwrap(content)
+      }
+    } catch (e: IOException) {
+      Log.w(TAG, "raw model unreachable: ${e.javaClass.simpleName}")
+      Reply(false, error = "sin conexión")
+    } catch (e: Exception) {
+      Log.w(TAG, "raw model failed: ${e.javaClass.simpleName}")
+      Reply(false, error = "respuesta inválida")
+    }
+  }
+
+  /** El texto tal cual del modelo, sin las cercas de código si las puso. */
+  private fun unwrap(raw: String): Reply {
+    var text = raw.trim()
+    if (text.startsWith("```")) {
+      text = text.removePrefix("```json").removePrefix("```kotlin").removePrefix("```")
+      if (text.endsWith("```")) text = text.dropLast(3)
+      text = text.trim()
+    }
+    if (text.isEmpty()) return Reply(false, error = "respuesta vacía")
+    return Reply(true, text = text)
   }
 
   /** Quita lo que el modelo envuelva (comillas, saltos) y deja la marca de Pino o de memoria si la puso. */

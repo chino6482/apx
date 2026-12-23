@@ -58,6 +58,10 @@ export type AgentStatus = {
   summary: boolean;
   /** Every how many minutes that summary is said. */
   summaryEvery: number;
+  /** JecAgent has a Gemini key for its eyes (it can look at the screen: "¿qué ves?"). */
+  vision: boolean;
+  /** Last four characters of that key; "" when none. */
+  visionHint: string;
 };
 
 type RawConfig = Omit<CommandsConfig, "available">;
@@ -73,6 +77,7 @@ type NativeModule = {
   openDndAccessSettings(): Promise<void>;
   openAppSettings(): Promise<void>;
   pickFolder(): Promise<{ ok: boolean; folder: string }>;
+  setVisionKey(key: string): Promise<void>;
 };
 
 const NO_STATUS: AgentStatus = {
@@ -90,6 +95,8 @@ const NO_STATUS: AgentStatus = {
   airplane: false,
   summary: false,
   summaryEvery: 5,
+  vision: false,
+  visionHint: "",
 };
 
 const OFF: CommandsConfig = {
@@ -141,4 +148,5 @@ export const commandsNative = {
     if (!mod) return { ok: false, folder: "" };
     return mod.pickFolder();
   },
+  saveVisionKey: (key: string): Promise<void> => mod?.setVisionKey(key) ?? Promise.resolve(),
 };

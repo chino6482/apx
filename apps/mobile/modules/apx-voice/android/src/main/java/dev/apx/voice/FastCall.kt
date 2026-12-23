@@ -284,6 +284,17 @@ class FastCall(
     }
   }
 
+  /**
+   * Tras un comando: espera lo que tarda (el modo agente y la visión piensan varios segundos) y después sigue la
+   * charla. Mientras LocalVoice.busy esté prendido se vuelve a mirar cada medio segundo.
+   */
+  private fun waitCommand(delayMs: Long, waited: Long = 0) {
+    main.postDelayed({
+      if (ended) return@postDelayed
+      if (LocalVoice.busy && waited < 75_000) waitCommand(400, waited + 400) else continueOrFinish()
+    }, delayMs)
+  }
+
   // ---------------------------------------------------------------- qué hacer con lo que dijo
 
   private fun answer(said: String) {
@@ -306,7 +317,7 @@ class FastCall(
     // 1. Un comando del teléfono: lo hace CommandRouter y CommandReplies lo dice y lo avisa. Después sigue escuchando.
     if (LocalVoice.handle(context, said)) {
       Log.i(TAG, "fast command: ${JecWake.plain(said)}")
-      main.postDelayed({ if (!ended) continueOrFinish() }, TalkWindow.COMMAND_WAIT_MS)
+      waitCommand(TalkWindow.COMMAND_WAIT_MS)
       return
     }
     val history = LocalChatStore.forModel(context)

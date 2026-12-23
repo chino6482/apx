@@ -4,7 +4,10 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Path
+import android.view.Display
+import android.view.WindowManager
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
@@ -14,6 +17,7 @@ import android.provider.Settings
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import java.util.concurrent.Executors
 import dev.apx.voice.JecWake
 
 /**
@@ -68,6 +72,11 @@ class JecAccessService : AccessibilityService() {
     if (node == null || depth > 40 || out.size >= 400) return
     out.add(node)
     for (i in 0 until node.childCount) collectNodes(node.getChild(i), out, depth + 1)
+  }
+
+  /** ¿Hay una casilla de texto enfocada (el teclado abierto, listo para escribir)? */
+  fun editFocused(): Boolean = allNodes().any { n ->
+    n.isFocused && (n.isEditable || n.className?.toString()?.contains("EditText") == true)
   }
 
   /** What is on screen now, as readable text: labels, buttons, descriptions. */
@@ -125,20 +134,57 @@ class JecAccessService : AccessibilityService() {
   private fun label(node: AccessibilityNodeInfo): String =
     JecWake.plain((node.text?.toString() ?: "") + " " + (node.contentDescription?.toString() ?: ""))
 
+  /** ¿A este nodo o a un padre suyo se le puede hacer clic? (para preferir lo que de verdad se toca) */
+  private fun tappable(node: AccessibilityNodeInfo, hops: Int = 4): Boolean {
+    var n: AccessibilityNodeInfo? = node
+    var i = 0
+    while (n != null && i <= hops) {
+      if (n.isClickable) return true
+      n = n.parent
+      i++
+    }
+    return false
+  }
+
   fun find(query: String): AccessibilityNodeInfo? {
     val q = JecWake.plain(query)
     if (q.isEmpty()) return null
-    val nodes = allNodes().filter { it.isVisibleToUser }
-    val exact = nodes.firstOrNull { label(it) == q }
-    if (exact != null) return exact
-    val contains = nodes.firstOrNull { label(it).contains(q) }
-    if (contains != null) return contains
+    // Un campo de texto con lo mismo escrito (buscador, caja de mensaje) no le gana a un chat o botón que se llame
+    // igual; pero si lo que se pide tocar ES el campo (su texto de ayuda "Mensaje"), entonces sí se toca el campo.
+    val visible = allNodes().filter { it.isVisibleToUser }
+    val nodes = visible.filter { !it.isEditable }
+    // 1. texto exacto que de verdad responde a un toque (un chat "Mama", un botón "Enviar")
+    val exact = nodes.filter { label(it) == q }
+    exact.firstOrNull { tappable(it) }?.let { return it }
+    exact.firstOrNull()?.let { return it }
+    // 2. el campo de texto pedido por su nombre
+    visible.firstOrNull { it.isEditable && label(it) == q }?.let { return it }
+    // 3. lo que contiene el texto, prefiriendo lo que recibe un toque
+    val contains = nodes.filter { label(it).contains(q) }
+    contains.firstOrNull { tappable(it) }?.let { return it }
+    visible.firstOrNull { it.isEditable && label(it).contains(q) }?.let { return it }
+    contains.firstOrNull()?.let { return it }
+    // 4. por la primera palabra, si es larga
     val first = q.split(" ").firstOrNull().orEmpty()
-    return if (first.length >= 4) nodes.firstOrNull { label(it).contains(first) } else null
+    if (first.length < 4) return null
+    val loose = nodes.filter { label(it).contains(first) }
+    return loose.firstOrNull { tappable(it) } ?: loose.firstOrNull()
   }
 
+  /** … */
   fun tap(query: String): Boolean {
     val node = find(query) ?: return false
+    // WhatsApp (y otras) marcan su campo de texto como no editable: ACTION_CLICK no lo enfoca. Un toque de verdad sí.
+    if (node.className?.toString()?.contains("EditText") == true) {
+      val r0 = Rect()
+      node.getBoundsInScreen(r0)
+      if (r0.width() > 0 && r0.height() > 0) {
+        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val p0 = Path()
+        p0.moveTo(r0.exactCenterX(), r0.exactCenterY())
+        if (gesture(p0, 60L)) return true
+      }
+    }
     var target: AccessibilityNodeInfo? = node
     var hops = 0
     while (target != null && !target.isClickable && hops < 5) {
@@ -203,6 +249,74 @@ class JecAccessService : AccessibilityService() {
       Log.w(TAG, "gesture: $e")
       false
     }
+  }
+
+  // ---------------------------------------------------------------- captura de pantalla y toque por coordenadas
+
+  /**
+   * Una captura de la pantalla tal como se ve, ya reducida a JPEG. Android 11 o más. Llama a done una vez, en un
+   * hilo propio del servicio; null si no se pudo.
+   */
+  @Suppress("NewApi")
+  fun screenshot(done: (ByteArray?) -> Unit) {
+    if (Build.VERSION.SDK_INT < 30) {
+      done(null)
+      return
+    }
+    try {
+      takeScreenshot(
+        Display.DEFAULT_DISPLAY,
+        Executors.newSingleThreadExecutor(),
+        object : TakeScreenshotCallback {
+          override fun onSuccess(result: ScreenshotResult) {
+            var bytes: ByteArray? = null
+            try {
+              val hb = result.hardwareBuffer
+              val full = Bitmap.wrapHardwareBuffer(hb, result.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
+              hb.close()
+              if (full != null) {
+                bytes = ScreenVision.toJpeg(full)
+                full.recycle()
+              }
+            } catch (e: Exception) {
+              Log.w(TAG, "shot: $e")
+            }
+            done(bytes)
+          }
+
+          override fun onFailure(errorCode: Int) {
+            Log.w(TAG, "screenshot failed: $errorCode")
+            done(null)
+          }
+        },
+      )
+    } catch (e: Exception) {
+      Log.w(TAG, "screenshot: $e")
+      done(null)
+    }
+  }
+
+  /** El tamaño real de la pantalla en píxeles (para las coordenadas del modo agente). */
+  fun screenSize(): Pair<Int, Int> {
+    return try {
+      if (Build.VERSION.SDK_INT >= 30) {
+        val b = getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
+        b.width() to b.height()
+      } else {
+        resources.displayMetrics.widthPixels to resources.displayMetrics.heightPixels
+      }
+    } catch (e: Exception) {
+      resources.displayMetrics.widthPixels to resources.displayMetrics.heightPixels
+    }
+  }
+
+  /** Toca en un punto de la pantalla, en píxeles. */
+  fun tapAt(x: Int, y: Int): Boolean {
+    val (w, h) = screenSize()
+    if (x < 0 || y < 0 || x >= w || y >= h) return false
+    val path = Path()
+    path.moveTo(x.toFloat(), y.toFloat())
+    return gesture(path, 60L)
   }
 
   companion object {

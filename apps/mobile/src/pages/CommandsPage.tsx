@@ -17,6 +17,7 @@ export function CommandsPage({ back }: { back: () => void }) {
   const [typed, setTyped] = useState("");
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<{ text: string; test: CommandTest } | null>(null);
+  const [visionKey, setVisionKey] = useState("");
 
   const read = useCallback(() => {
     commandsNative
@@ -47,6 +48,19 @@ export function CommandsPage({ back }: { back: () => void }) {
     commandsNative
       .pickFolder()
       .then(() => read())
+      .catch(() => undefined);
+  };
+
+  // La clave de los ojos (Gemini, solo para ver la pantalla): se guarda en el teléfono y no vuelve a mostrarse.
+  const saveEyes = () => {
+    const key = visionKey.trim();
+    if (!key) return;
+    commandsNative
+      .saveVisionKey(key)
+      .then(() => {
+        setVisionKey("");
+        read();
+      })
       .catch(() => undefined);
   };
 
@@ -106,6 +120,25 @@ export function CommandsPage({ back }: { back: () => void }) {
                   commandsNative.openAccessibilitySettings().catch(() => undefined);
                 }}
               />
+            ) : null}
+            <Text style={type.meta}>{t("commandsEyes")}</Text>
+            <Text style={s.examples}>
+              {status?.vision ? t("commandsEyesOn", { hint: status.visionHint }) : t("commandsEyesOff")}
+            </Text>
+            {!status?.vision ? (
+              <>
+                <TextInput
+                  value={visionKey}
+                  onChangeText={setVisionKey}
+                  placeholder={t("commandsEyesPlaceholder")}
+                  placeholderTextColor={theme.fgSubtle}
+                  secureTextEntry
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={s.input}
+                />
+                <Button label={t("commandsEyesSave")} style={{ alignSelf: "stretch" }} onPress={saveEyes} />
+              </>
             ) : null}
             <Text style={type.meta}>{t("commandsFolder")}</Text>
             <Text style={s.examples}>

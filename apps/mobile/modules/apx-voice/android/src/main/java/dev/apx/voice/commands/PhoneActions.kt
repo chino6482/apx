@@ -59,6 +59,10 @@ class PhoneActions(private val context: Context) {
       }
       // Responder en el chat: escribe, espera un momento a que el botón Enviar aparezca y lo toca.
       is PhoneCommand.ReplyChat -> Handler(Looper.getMainLooper()).post { replyInChat(command.text, done) }
+      // Los ojos: captura de pantalla + Gemini. Y el modo agente: bucle de varios pasos.
+      is PhoneCommand.Vision -> Handler(Looper.getMainLooper()).post { ScreenVision.see(context, command.question) { done(it) } }
+      is PhoneCommand.TapAt -> Handler(Looper.getMainLooper()).post { done(tapAtNow(command)) }
+      is PhoneCommand.AgentTask -> Handler(Looper.getMainLooper()).post { PhoneAgent.run(context, command.objective) { done(it) } }
       else -> done(runNow(command))
     }
   }
@@ -88,6 +92,9 @@ class PhoneActions(private val context: Context) {
     is PhoneCommand.NotifSummary -> notifSummary(command)
     PhoneCommand.ReadChat -> access(command)
     is PhoneCommand.ReplyChat -> Outcome(false, "Para responder necesito la pantalla del chat abierta.")
+    is PhoneCommand.TapAt -> tapAtNow(command)
+    is PhoneCommand.Vision -> Outcome(false, "Mirar la pantalla va por su cuenta.")
+    is PhoneCommand.AgentTask -> Outcome(false, "La tarea va por su cuenta.")
     is PhoneCommand.ReadScreen, is PhoneCommand.Tap, is PhoneCommand.TypeText, is PhoneCommand.ScrollScreen,
     PhoneCommand.GoBack, PhoneCommand.GoHome -> access(command)
   }
@@ -707,6 +714,12 @@ class PhoneActions(private val context: Context) {
         },
       )
     }
+  }
+
+  private fun tapAtNow(c: PhoneCommand.TapAt): Outcome {
+    val svc = JecAccessService.instance ?: return noAccessibility()
+    return if (svc.tapAt(c.x, c.y)) Outcome(true, "Toqué en ${c.x}, ${c.y}.")
+    else Outcome(false, "No pude tocar ahí.")
   }
 
   companion object {

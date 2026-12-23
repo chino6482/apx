@@ -108,6 +108,12 @@ sealed class PhoneCommand {
   data class Agenda(val day: Int) : PhoneCommand()
   /** Two or three commands said in one sentence ("abre WhatsApp y prende la linterna"), run one after the other. */
   data class Chain(val parts: List<PhoneCommand>) : PhoneCommand()
+  /** Mirar la pantalla con los ojos del modelo: "¿qué ves?", "mira la pantalla" (question null = describir). */
+  data class Vision(val question: String?) : PhoneCommand()
+  /** Tocar en un punto de la pantalla, en píxeles: "toca en 500 800". */
+  data class TapAt(val x: Int, val y: Int) : PhoneCommand()
+  /** Un encargo de varios pasos para el modo agente: "modo agente, abre WhatsApp y escríbele a mamá". */
+  data class AgentTask(val objective: String) : PhoneCommand()
   /** "sube el volumen" (+1), "baja el volumen" (-1) o "volumen al 50" (direction 0, level 0..100). */
   data class Volume(val direction: Int, val level: Int?) : PhoneCommand()
   /** "silencia el teléfono" (0), "modo vibrador" (1), "quita el silencio" (2): like AudioManager's ringer modes. */
@@ -234,7 +240,7 @@ object CommandRouter {
     if (words.isEmpty()) return null
     val w = stripPolite(words)
     val s = w.joinToString(" ")
-    return flashlight(w) ?: openApp(w) ?: battery(w) ?: clock(w, s) ?: timer(w)
+    return vision(w) ?: agentTask(w) ?: tapAt(w) ?: flashlight(w) ?: openApp(w) ?: battery(w) ?: clock(w, s) ?: timer(w)
       ?: alarm(w, now) ?: remind(w, now) ?: noteCmd(w) ?: photo(w) ?: screen(w) ?: dial(w) ?: where(s)
       ?: notifications(s) ?: notifSummary(w) ?: volume(w) ?: ringer(s) ?: airplane(w) ?: chat(w)
       ?: agenda(s) ?: files(w) ?: contacts(w) ?: closeApp(w) ?: bareApp(w)
@@ -396,6 +402,9 @@ object CommandRouter {
     is PhoneCommand.NotifSummary ->
       if (c.on) "Aviso de notificaciones cada ${c.everyMin ?: 5} minutos" else "Apagar el aviso de notificaciones"
     PhoneCommand.ReadChat -> "Leer el chat en pantalla"
+    is PhoneCommand.Vision -> "Mirar la pantalla"
+    is PhoneCommand.TapAt -> "Tocar en ${c.x}, ${c.y}"
+    is PhoneCommand.AgentTask -> "Tarea: ${c.objective}"
     is PhoneCommand.ReplyChat -> "Responder en el chat: ${c.text}"
   }
 
@@ -793,6 +802,69 @@ object CommandRouter {
       return PhoneCommand.TypeText(rest.joinToString(" "))
     }
     return null
+  }
+
+  // ---------------------------------------------------------------- visión y modo agente
+
+  private val VISION_SAID = setOf(
+    "que ves", "que ves en la pantalla", "que estas viendo", "que esta viendo", "que se ve aca", "que se ve aqui",
+    "que ves aca", "que ves aqui", "mira la pantalla", "mira esto", "mira esto en la pantalla",
+    "mira lo que hay en la pantalla", "dime que ves", "dime que ves en la pantalla", "describe la pantalla",
+    "describe lo que ves", "describe esta imagen", "que hay en esta imagen", "que hay en esta foto",
+    "que dice esta imagen", "que dice esta foto", "que dice la foto", "lee esta imagen", "lee esta foto",
+    "mirale la pantalla", "echa un ojo a la pantalla", "que dice esto", "que hay aqui", "que hay aca", "mira a ver",
+  )
+  private val VISION_ASK_LEAD = "mira la pantalla y "
+
+  /** "¿Qué ves?", "mira la pantalla", "mira la pantalla y dime qué dice": mirar con captura + Gemini. */
+  private fun vision(words: List<String>): PhoneCommand? {
+    val s = words.joinToString(" ")
+    if (s in VISION_SAID) return PhoneCommand.Vision(null)
+    if (s.startsWith(VISION_ASK_LEAD) && s.length > VISION_ASK_LEAD.length + 5) {
+      return PhoneCommand.Vision(s.removePrefix(VISION_ASK_LEAD).trim())
+    }
+    return null
+  }
+
+  private val AGENT_LEADS = listOf(
+    listOf("modo", "agente"), listOf("agente"),
+    listOf("haz", "esta", "tarea"), listOf("hazme", "esta", "tarea"), listOf("haz", "la", "tarea"), listOf("hazme", "la", "tarea"),
+    listOf("ponme", "una", "tarea"), listOf("nueva", "tarea"), listOf("nueva", "mision"),
+    listOf("haz", "lo", "siguiente"), listOf("hazme", "lo", "siguiente"), listOf("encargate", "de"), listOf("resuelve", "esto"),
+    listOf("tarea"), listOf("mision"),
+  )
+  private val AGENT_SKIP = setOf("de", "que", "esto", "en", "el", "telefono", "celular", "por", "favor", "para", "a")
+
+  /** "modo agente, abre WhatsApp y escríbele a mamá": el encargo entero, tal cual, para el bucle del modo agente. */
+  private fun agentTask(words: List<String>): PhoneCommand? {
+    for (lead in AGENT_LEADS) {
+      if (words.size <= lead.size + 1 || words.subList(0, lead.size) != lead) continue
+      val rest = words.drop(lead.size).dropWhile { it in AGENT_SKIP }.joinToString(" ").trim()
+      if (rest.length >= 8) return PhoneCommand.AgentTask(rest)
+    }
+    return null
+  }
+
+  private val TAPAT_SKIP = setOf("en", "a", "al", "la", "el", "coordenada", "coordenadas", "posicion", "punto", "pantalla", "de")
+
+  /** "toca en 500 800": tocar en un punto de la pantalla (los números son píxeles). */
+  private fun tapAt(words: List<String>): PhoneCommand? {
+    if (words.firstOrNull() !in TAP_VERBS) return null
+    val rest = words.drop(1).filter { it !in TAPAT_SKIP && it != "x" && it != "y" }
+    if (rest.size != 2) return null
+    val x = rest[0].toIntOrNull() ?: return null
+    val y = rest[1].toIntOrNull() ?: return null
+    if (x < 0 || y < 0 || x > 4000 || y > 4000) return null
+    return PhoneCommand.TapAt(x, y)
+  }
+
+  /** La app que se llama así ("whatsapp", "wasap", "cámara"): la del enum cuyos alias coinciden. */
+  fun appNamed(name: String): PhoneApp? {
+    val n = JecWake.plain(name).trim()
+    if (n.isEmpty()) return null
+    val bare = n.removePrefix("la ").removePrefix("el ").removePrefix("los ").removePrefix("las ").trim()
+    return PhoneApp.values().firstOrNull { it.aliases.any { a -> a == n || a == bare } }
+      ?: PhoneApp.values().firstOrNull { p -> p.aliases.any { a -> a.length >= 4 && (bare.contains(a) || n.contains(a)) } }
   }
 
   // ---------------------------------------------------------------- temporizador, notificaciones, agenda

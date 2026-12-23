@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
+import dev.apx.voice.VoiceModelStore
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
@@ -40,7 +41,9 @@ class JecCommandsModule : Module() {
     }
 
     AsyncFunction("getAgentStatus") {
-      mapOf(
+      val eyes = VoiceModelStore.eyes(context)
+      val eyesKey = eyes.apiKey
+      mapOf<String, Any>(
         "accessibility" to (JecAccessService.instance != null),
         "accessibilityOn" to JecAccessService.enabledInSettings(context),
         "notes" to NotesStore(context).all().size,
@@ -55,7 +58,14 @@ class JecCommandsModule : Module() {
         "airplane" to granted(android.Manifest.permission.WRITE_SECURE_SETTINGS),
         "summary" to NotifSummaryStore(context).enabled,
         "summaryEvery" to NotifSummaryStore(context).everyMin,
+        "vision" to eyesKey.isNotEmpty(),
+        "visionHint" to (if (eyesKey.length >= 8) eyesKey.takeLast(4) else ""),
       )
+    }
+
+    /** La clave de Gemini solo para los ojos (ver la pantalla). Nunca sale de vuelta hacia la pantalla. */
+    AsyncFunction("setVisionKey") { key: String ->
+      VoiceModelStore.saveVisionKey(context, key)
     }
 
     /** Ajustes > No molestar > Acceso: ahí se permite silenciar y poner el teléfono en vibrador. */

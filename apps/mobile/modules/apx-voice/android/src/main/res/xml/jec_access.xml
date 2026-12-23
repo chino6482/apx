@@ -5,6 +5,7 @@
     android:accessibilityEventTypes="typeWindowStateChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagDefault|flagReportViewIds"
-    android:canPerformGestures="true"
+    android:canTakeScreenshot="true"
+android:canPerformGestures="true"
     android:canRetrieveWindowContent="true"
     android:notificationTimeout="200" />
